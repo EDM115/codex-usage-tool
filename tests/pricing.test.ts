@@ -1003,7 +1003,7 @@ test("the refreshed snapshot preserves earlier Rosalind models with only publish
     }
     expect(primaryModelAt(pricing.catalog, "2026-10-17")).toBe("gpt-6-astra");
   }
-  expect(sources[0].table.get("gpt-rosalind-discovery")?.source).toContain("2026-11-20");
+  expect(sources[0].table.get("gpt-rosalind-discovery")?.source).toContain("2026-11-25");
 });
 
 test("Life sciences grouped tables reset a preceding Fast or Ultrafast tier", async () => {
@@ -1093,6 +1093,40 @@ test("GPT-6.2 uses published Ultrafast rates before and after the promotion", as
     expect(livePromotion.table.get(model)?.tiers?.ultrafast?.short.outputPerMillion).toBe(output * 3);
     expect(liveList.table.get(model)?.tiers?.ultrafast?.short.outputPerMillion).toBe(output * 6);
     expect(offlineList.table.get(model)?.tiers?.ultrafast?.short.outputPerMillion).toBe(output * 6);
+  }
+});
+
+test("Healthcare configurations use their own Standard and Fast rates from the November 24 release", async () => {
+  const sources = [
+    await loadPricing({ source: "bundled" }),
+    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-11-23"),
+    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-11-25"),
+  ];
+  for (const pricing of sources) {
+    expect(primaryModelAt(pricing.catalog, "2026-11-25")).toBe("gpt-6.2-sol");
+    for (const [model, input, output, cached, write30m, write12h] of [
+      ["gpt-6.2-astra-healthcare", 8, 40, 0.4, 10, 20],
+      ["gpt-6.2-sol-healthcare", 2, 10, 0.1, 2.5, 5],
+      ["gpt-6-astra-healthcare", 10, 50, 1, undefined, undefined],
+      ["gpt-6.1-sol-healthcare", 2, 10, 0.1, undefined, undefined],
+    ] as const) {
+      expect(pricingAt(pricing.catalog, model, "2026-11-23")).toBeUndefined();
+      const release = pricingAt(pricing.catalog, model, "2026-11-24");
+      expect(release?.effectiveFrom).toBe("2026-11-24");
+      expect(release?.model).toBe(model);
+      expect(Object.keys(release?.tiers ?? {}).sort()).toEqual(["priority", "standard"]);
+      expect(release?.tiers?.standard?.short).toMatchObject({ inputPerMillion: input, outputPerMillion: output, cachedInputPerMillion: cached });
+      expect(release?.tiers?.standard?.long).toMatchObject({ inputPerMillion: input * 2, outputPerMillion: output * 1.5, cachedInputPerMillion: cached * 2 });
+      expect(release?.tiers?.standard?.short.cacheWritePerMillion).toBe(write30m);
+      expect(release?.tiers?.standard?.short.cacheWrite12hPerMillion).toBe(write12h);
+      expect(release?.tiers?.standard?.long?.cacheWritePerMillion).toBe(write30m === undefined ? undefined : write30m * 2);
+      expect(release?.tiers?.standard?.long?.cacheWrite12hPerMillion).toBe(write12h === undefined ? undefined : write12h * 2);
+      expect(release?.tiers?.priority?.short).toMatchObject({ inputPerMillion: input * 2, outputPerMillion: output * 2, cachedInputPerMillion: cached * 2 });
+      expect(release?.tiers?.priority?.long).toMatchObject({ inputPerMillion: input * 4, outputPerMillion: output * 3, cachedInputPerMillion: cached * 4 });
+      expect(release?.tiers?.priority?.short.cacheWritePerMillion).toBeUndefined();
+      expect(release?.tiers?.priority?.long?.cacheWrite12hPerMillion).toBeUndefined();
+      expect(estimate(pricing, model, "fast", undefined, 1_050_000, "2026-11-24")).toBe(input * 4 + output * 3);
+    }
   }
 });
 

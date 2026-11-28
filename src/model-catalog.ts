@@ -74,11 +74,15 @@ function model(
 
 export const BUNDLED_MODEL_DEFINITIONS: ModelDefinition[] = [
   model("gpt-6.2-sol", "2026-11-17", SOURCES.codex62Models, true),
+  model("gpt-6.2-sol-healthcare", "2026-11-24", SOURCES.changelog),
   model("gpt-6.2-astra", "2026-11-17", SOURCES.changelog),
   model("gpt-6.2-astra-law", "2026-11-17", SOURCES.astra62Law),
+  model("gpt-6.2-astra-healthcare", "2026-11-24", SOURCES.changelog),
   model("gpt-6-astra", "2026-09-03", SOURCES.gpt6Astra, true),
   model("gpt-6-astra-law", "2026-09-17", SOURCES.astraLaw),
+  model("gpt-6-astra-healthcare", "2026-11-24", SOURCES.changelog),
   model("gpt-6.1-sol", "2026-09-29", SOURCES.gpt61Sol),
+  model("gpt-6.1-sol-healthcare", "2026-11-24", SOURCES.changelog),
   model("gpt-6.1-terra", "2026-10-26", SOURCES.changelog),
   model("gpt-6-rosalind", "2026-10-30", SOURCES.changelog),
   model("gpt-6-cyber", "2026-11-05", SOURCES.changelog),
