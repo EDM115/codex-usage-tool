@@ -8,7 +8,12 @@ export type ProgressSink = {
   setSteps(steps: ProgressStep[]): void;
   step(message: string, state?: ProgressState): void;
   status(message: string): void;
-  statusProgress(message: string, completed: number, total: number): void;
+  statusProgress(
+    message: string,
+    completed: number,
+    total: number,
+    options?: { log?: boolean },
+  ): void;
   statusDone(message: string, state?: ProgressState): void;
   finish(): void;
 };
@@ -20,7 +25,10 @@ export class CliProgress implements ProgressSink {
   private currentStep = 0;
   private stageProgress = 0;
   private statusLine = "";
+  private lastLoggedStatus = "";
   private renderedLines = 0;
+  private stopped = false;
+  private readonly interactive = process.stderr.isTTY === true;
 
   constructor(private readonly options: { silent: boolean }) {}
 
@@ -34,6 +42,8 @@ export class CliProgress implements ProgressSink {
   }
 
   step(message: string, state: ProgressState = "success"): void {
+    if (this.stopped) return;
+
     this.statusLine = "";
     this.stageProgress = 0;
     this.completedWeight = Math.min(
@@ -49,14 +59,30 @@ export class CliProgress implements ProgressSink {
     this.render();
   }
 
-  statusProgress(message: string, completed: number, total: number): void {
+  statusProgress(
+    message: string,
+    completed: number,
+    total: number,
+    options?: { log?: boolean },
+  ): void {
+    if (this.stopped) return;
+    if (
+      !this.interactive &&
+      !this.options.silent &&
+      options?.log &&
+      this.lastLoggedStatus !== message
+    ) {
+      process.stderr.write(`${message}\n`);
+      this.lastLoggedStatus = message;
+    }
+
     this.statusLine = message;
     this.stageProgress = total > 0 ? Math.max(0, Math.min(1, completed / total)) : 0;
     this.render();
   }
 
   status(message: string): void {
-    if (this.options.silent) {
+    if (this.options.silent || !this.interactive || this.stopped) {
       return;
     }
 
@@ -65,17 +91,19 @@ export class CliProgress implements ProgressSink {
   }
 
   statusDone(message: string, state: ProgressState = "success"): void {
-    this.statusLine = "";
     this.step(message, state);
   }
 
   finish(): void {
-    if (this.renderedLines === 0) {
-      this.render();
-    }
+    if (this.stopped) return;
 
-    process.stderr.write("\n");
-    this.renderedLines = 0;
+    this.stop();
+    process.stderr.write(`${this.progressBar()}\n`);
+  }
+
+  stop(): void {
+    this.clearRendered();
+    this.stopped = true;
   }
 
   private writeMarkedLine(message: string, state: ProgressState): void {
@@ -84,23 +112,31 @@ export class CliProgress implements ProgressSink {
   }
 
   private render(): void {
+    if (!this.interactive || this.stopped) return;
+
     this.clearRendered();
+    if (!this.options.silent && this.statusLine) {
+      process.stderr.write(`${fitTerminalRow(this.statusLine, process.stderr.columns)}\n`);
+    }
+
+    process.stderr.write(this.progressBar());
+    this.renderedLines = !this.options.silent && this.statusLine ? 2 : 1;
+  }
+
+  private progressBar(): string {
     const currentWeight = this.steps[this.currentStep]?.weight ?? 0;
     const completed = Math.min(
       this.totalWeight,
       this.completedWeight + currentWeight * this.stageProgress,
     );
-    const percent = Math.round((completed / this.totalWeight) * 100);
-    const width = 24;
-    const filled = Math.max(0, Math.min(width, Math.round((completed / this.totalWeight) * width)));
-    const bar = `${"▰".repeat(filled)}${"▱".repeat(width - filled)}`;
+    const fraction = completed / (this.totalWeight || 1);
+    const percent = `${Math.round(fraction * 100)}%`;
+    const columns = this.interactive ? process.stderr.columns : undefined;
+    const width = columns ? Math.min(24, columns - 8) : 24;
+    if (width < 1) return fitTerminalRow(percent, columns);
 
-    if (!this.options.silent && this.statusLine) {
-      process.stderr.write(`${fitTerminalRow(this.statusLine, process.stderr.columns)}\n`);
-    }
-
-    process.stderr.write(`[${bar}] ${String(percent).padStart(3, " ")}%`);
-    this.renderedLines = !this.options.silent && this.statusLine ? 2 : 1;
+    const filled = Math.round(fraction * width);
+    return `[${"▰".repeat(filled)}${"▱".repeat(width - filled)}] ${percent.padStart(4, " ")}`;
   }
 
   private clearRendered(): void {
@@ -193,6 +229,7 @@ export class AccountApiProgress {
       `Fetching account APIs [${completed}/${total}]${active.length ? ` : ${active.join(", ")}` : ""}`,
       completed,
       total,
+      { log: true },
     );
   }
 }

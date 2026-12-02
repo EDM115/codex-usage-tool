@@ -30,11 +30,29 @@ test("old namespace guesses are dropped from imported evidence and invalidate af
     entries: new Map([
       [
         "guessed.jsonl",
-        { size: 1, mtimeMs: 1, events: [], capabilityEvents: [guessed], parseErrors: [] },
+        {
+          size: 1,
+          mtimeMs: 1,
+          events: [],
+          timingSamples: [],
+          capabilityEvents: [guessed],
+          auditFacts: [],
+          delegationEdges: [],
+          parseErrors: [],
+        },
       ],
       [
         "recorded.jsonl",
-        { size: 1, mtimeMs: 1, events: [], capabilityEvents: [recorded], parseErrors: [] },
+        {
+          size: 1,
+          mtimeMs: 1,
+          events: [],
+          timingSamples: [],
+          capabilityEvents: [recorded],
+          auditFacts: [],
+          delegationEdges: [],
+          parseErrors: [],
+        },
       ],
     ]),
   });

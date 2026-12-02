@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { readFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { readFileSync, mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { zstdDecompressSync } from "node:zlib";
 
 import type { ApiProgressUpdate } from "./progress";
 import type { CodexAuthMaterial } from "./auth";
@@ -48,7 +49,9 @@ export async function loadPayments(options: {
   allowUnscopedImportedHistory?: boolean;
 }): Promise<PaymentHistory> {
   const history = emptyPaymentHistory();
-  const accountScope = options.auth?.accountId ? paymentAccountScope(options.auth.accountId) : undefined;
+  const accountScope = options.auth?.accountId
+    ? paymentAccountScope(options.auth.accountId)
+    : undefined;
   history.accountId = accountScope;
 
   if (options.paymentsJson) {
@@ -68,7 +71,7 @@ export async function loadPayments(options: {
   const fetchImpl = options.fetchImpl ?? fetch;
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const now = options.now ?? Date.now();
-  const cachePath =
+  const legacyCachePath =
     options.cacheDir && options.auth?.accountId
       ? join(
           options.cacheDir,
@@ -77,11 +80,25 @@ export async function loadPayments(options: {
             .digest("hex")}.json`,
         )
       : undefined;
+  const cachePath = legacyCachePath ? `${legacyCachePath}.zst` : undefined;
   if (!options.refreshCache) {
-    const cached = cachePath ? readPaymentCache(cachePath, now) : undefined;
+    const compressedCache = cachePath ? readPaymentCache(cachePath, now, true) : undefined;
+    const cached =
+      compressedCache ??
+      (legacyCachePath ? readPaymentCache(legacyCachePath, now, false) : undefined);
     const imported = (options.importedHistories ?? [])
-      .flatMap((source) => paymentAccountHistories(source.history).map((history) => ({ ...source, history })))
-      .filter((source) => (accountScope !== undefined && source.history.accountId === accountScope) || (source.history.accountId === undefined && options.allowUnscopedImportedHistory !== false && source.history.transactions.every((transaction) => !transaction.accountId || transaction.accountId === accountScope)))
+      .flatMap((source) =>
+        paymentAccountHistories(source.history).map((history) => ({ ...source, history })),
+      )
+      .filter(
+        (source) =>
+          (accountScope !== undefined && source.history.accountId === accountScope) ||
+          (source.history.accountId === undefined &&
+            options.allowUnscopedImportedHistory !== false &&
+            source.history.transactions.every(
+              (transaction) => !transaction.accountId || transaction.accountId === accountScope,
+            )),
+      )
       .map((source) => ({
         ...source,
         savedAt: Date.parse(source.history.fetchedAt ?? source.generatedAt),
@@ -94,7 +111,10 @@ export async function loadPayments(options: {
       const reused = {
         ...reusable.history,
         accountId: accountScope ?? reusable.history.accountId,
-        transactions: reusable.history.transactions.map((transaction) => ({ ...transaction, accountId: accountScope ?? transaction.accountId })),
+        transactions: reusable.history.transactions.map((transaction) => ({
+          ...transaction,
+          accountId: accountScope ?? transaction.accountId,
+        })),
         fetchedAt: new Date(reusable.savedAt).toISOString(),
         overrides: { ...reusable.history.overrides, ...history.overrides },
         sources: [...reusable.history.sources, ...history.sources],
@@ -104,7 +124,8 @@ export async function loadPayments(options: {
           importedHistoryHit: Boolean(useImported),
         },
       };
-      if (useImported && cachePath) writePaymentCache(cachePath, reusable.savedAt, reused);
+      if (cachePath && (useImported || !compressedCache))
+        writePaymentCache(cachePath, reusable.savedAt, reused);
       return finalizeHistory(reused);
     }
   }
@@ -233,28 +254,48 @@ export function mergePaymentHistories(
   importedHistories: PaymentHistory[],
   currentHistory?: PaymentHistory,
 ): PaymentHistory {
-  const groups = new Map<string | undefined, { imported: PaymentHistory[]; current?: PaymentHistory }>();
+  const groups = new Map<
+    string | undefined,
+    { imported: PaymentHistory[]; current?: PaymentHistory }
+  >();
   for (const history of importedHistories.flatMap(paymentAccountHistories)) {
     if (isEmptyPaymentHistory(history)) continue;
     const group = groups.get(history.accountId) ?? { imported: [] };
     group.imported.push(history);
     groups.set(history.accountId, group);
   }
-  if (currentHistory) for (const history of paymentAccountHistories(currentHistory)) {
-    if (isEmptyPaymentHistory(history)) continue;
-    const group = groups.get(history.accountId) ?? { imported: [] };
-    group.current = history;
-    groups.set(history.accountId, group);
-  }
+  if (currentHistory)
+    for (const history of paymentAccountHistories(currentHistory)) {
+      if (isEmptyPaymentHistory(history)) continue;
+      const group = groups.get(history.accountId) ?? { imported: [] };
+      group.current = history;
+      groups.set(history.accountId, group);
+    }
   // Older reports have no account scope. An identical invoice already scoped elsewhere is fallback evidence, not a second payment
-  const scopedFingerprints = new Set([...groups.entries()].filter(([accountId]) => accountId !== undefined).flatMap(([, group]) => [...group.imported, ...(group.current ? [group.current] : [])].flatMap((history) => history.transactions.map((transaction) => transaction.fingerprint))));
+  const scopedFingerprints = new Set(
+    [...groups.entries()]
+      .filter(([accountId]) => accountId !== undefined)
+      .flatMap(([, group]) =>
+        [...group.imported, ...(group.current ? [group.current] : [])].flatMap((history) =>
+          history.transactions.map((transaction) => transaction.fingerprint),
+        ),
+      ),
+  );
   const unscoped = groups.get(undefined);
   if (unscoped && scopedFingerprints.size) {
-    const trim = (history: PaymentHistory) => ({ ...history, transactions: history.transactions.filter((transaction) => !scopedFingerprints.has(transaction.fingerprint)) });
+    const trim = (history: PaymentHistory) => ({
+      ...history,
+      transactions: history.transactions.filter(
+        (transaction) => !scopedFingerprints.has(transaction.fingerprint),
+      ),
+    });
     unscoped.imported = unscoped.imported.map(trim);
     if (unscoped.current) unscoped.current = trim(unscoped.current);
   }
-  const accounts = [...groups.entries()].map(([accountId, group]) => ({ ...mergePaymentAccountSnapshots(group.imported, group.current), accountId }));
+  const accounts = [...groups.entries()].map(([accountId, group]) => ({
+    ...mergePaymentAccountSnapshots(group.imported, group.current),
+    accountId,
+  }));
   const overrides: Record<string, number> = {};
   for (const history of importedHistories)
     for (const [month, amount] of Object.entries(history.overrides))
@@ -271,7 +312,13 @@ export function mergePaymentHistories(
 }
 
 function isEmptyPaymentHistory(history: PaymentHistory): boolean {
-  return !history.fetched && !history.error && !history.transactions.length && !history.sources.length && !Object.keys(history.overrides).length;
+  return (
+    !history.fetched &&
+    !history.error &&
+    !history.transactions.length &&
+    !history.sources.length &&
+    !Object.keys(history.overrides).length
+  );
 }
 
 function paymentAccountHistories(history: PaymentHistory): PaymentHistory[] {
@@ -292,10 +339,16 @@ function mergePaymentAccountSnapshots(
   const fingerprints = new Set<string>();
   const sourceKeys = new Set<string>();
   const errors = new Set<string>();
-  const reuseSources = currentHistory?.fetched ? [currentHistory] : histories.filter((history) => history.fetched);
+  const reuseSources = currentHistory?.fetched
+    ? [currentHistory]
+    : histories.filter((history) => history.fetched);
   if (reuseSources.length) {
-    merged.diagnostics.importedHistoryHit = reuseSources.every((history) => history.diagnostics.importedHistoryHit === true);
-    merged.diagnostics.cacheHit = reuseSources.every((history) => history.diagnostics.cacheHit === true);
+    merged.diagnostics.importedHistoryHit = reuseSources.every(
+      (history) => history.diagnostics.importedHistoryHit === true,
+    );
+    merged.diagnostics.cacheHit = reuseSources.every(
+      (history) => history.diagnostics.cacheHit === true,
+    );
   }
 
   for (const history of histories) {
@@ -328,16 +381,17 @@ function mergePaymentAccountSnapshots(
       const key = transactionKey(transaction, history.accountId);
       if (fingerprints.has(key)) {
         merged.diagnostics.duplicateTransactions += 1;
-        const existing = merged.transactions.find(
-          (known) => transactionKey(known) === key,
-        )!;
+        const existing = merged.transactions.find((known) => transactionKey(known) === key)!;
         if (transaction.paidAt) existing.paidAt = transaction.paidAt;
         if (transaction.subscription !== undefined)
           existing.subscription = transaction.subscription;
         continue;
       }
       fingerprints.add(key);
-      merged.transactions.push({ ...transaction, accountId: transaction.accountId ?? history.accountId });
+      merged.transactions.push({
+        ...transaction,
+        accountId: transaction.accountId ?? history.accountId,
+      });
     }
   }
 
@@ -406,7 +460,11 @@ export function paymentDateTotals(history: PaymentHistory): Record<string, numbe
     byMonth.set(month, new Map([[date, amount]]));
   }
 
-  return Object.fromEntries([...byMonth.values()].flatMap((dates) => [...dates]).sort(([left], [right]) => left.localeCompare(right)));
+  return Object.fromEntries(
+    [...byMonth.values()]
+      .flatMap((dates) => [...dates])
+      .sort(([left], [right]) => left.localeCompare(right)),
+  );
 }
 
 function* uniquePaymentTransactions(history: PaymentHistory): Generator<PaymentTransactionFact> {
@@ -523,14 +581,26 @@ function roundCurrency(value: number): number {
 }
 
 const PAYMENT_CACHE_TTL_MS = 7 * 86_400_000;
+const MAX_COMPRESSED_CACHE_BYTES = 16 * 1024 * 1024;
+const MAX_CACHE_JSON_BYTES = 64 * 1024 * 1024;
 
 function readPaymentCache(
   path: string,
   now: number,
+  compressed: boolean,
 ): { history: PaymentHistory; savedAt: number } | undefined {
   try {
-    const cached = JSON.parse(readFileSync(path, "utf8"));
+    const maxFileBytes = compressed ? MAX_COMPRESSED_CACHE_BYTES : MAX_CACHE_JSON_BYTES;
+    const stat = statSync(path);
+    if (!stat.isFile() || stat.size > maxFileBytes) return undefined;
+    const bytes = readFileSync(path);
+    if (bytes.byteLength > maxFileBytes) return undefined;
+    const json = (
+      compressed ? zstdDecompressSync(bytes, { maxOutputLength: MAX_CACHE_JSON_BYTES }) : bytes
+    ).toString("utf8");
+    const cached = JSON.parse(json) as unknown;
     if (
+      !isRecord(cached) ||
       cached.version !== 1 ||
       typeof cached.savedAt !== "number" ||
       !Number.isFinite(cached.savedAt) ||
@@ -590,35 +660,61 @@ function readPaymentCache(
     )
       return undefined;
     if (!isFreshPaymentHistory(history as PaymentHistory, cached.savedAt, now)) return undefined;
-    return { history: history as PaymentHistory, savedAt: cached.savedAt };
+    return {
+      history: normalizedPaymentCacheHistory(history as PaymentHistory),
+      savedAt: cached.savedAt,
+    };
   } catch {
     return undefined;
   }
 }
 
-function writePaymentCache(path: string, savedAt: number, history: PaymentHistory): void {
-  try {
-    mkdirSync(join(path, ".."), { recursive: true });
-    const temporaryPath = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    writeFileSync(
-      temporaryPath,
-      JSON.stringify({
-        version: 1,
-        savedAt,
-        history: {
-          ...history,
-          accountId: undefined,
-          accounts: undefined,
-          transactions: history.transactions.map((transaction) => ({ ...transaction, accountId: undefined })),
-          overrides: {},
-          sources: history.sources.filter((source) => source.kind === "api"),
-        },
+function normalizedPaymentCacheHistory(history: PaymentHistory): PaymentHistory {
+  const { pages, skippedTransactions, duplicateTransactions, repeatedCursor } = history.diagnostics;
+  return {
+    fetchedAt: history.fetchedAt,
+    currency: history.currency,
+    fetched: history.fetched,
+    complete: history.complete,
+    endpoint: history.endpoint,
+    transactions: history.transactions.map(
+      ({ fingerprint, month, amountUsd, paidAt, subscription }) => ({
+        fingerprint,
+        month,
+        amountUsd,
+        paidAt,
+        subscription,
       }),
-      { mode: 0o600 },
-    );
+    ),
+    overrides: {},
+    sources: history.sources
+      .filter((source) => source.kind === "api")
+      .map(({ kind, status }) => ({ kind, status, label: "transaction history" })),
+    diagnostics: { pages, skippedTransactions, duplicateTransactions, repeatedCursor },
+  };
+}
+
+function writePaymentCache(path: string, savedAt: number, history: PaymentHistory): void {
+  const temporaryPath = `${path}.${crypto.randomUUID()}.tmp`;
+  try {
+    const json = JSON.stringify({
+      version: 1,
+      savedAt,
+      history: normalizedPaymentCacheHistory(history),
+    });
+    if (Buffer.byteLength(json) > MAX_CACHE_JSON_BYTES) return;
+    const compressed = Bun.zstdCompressSync(json);
+    if (compressed.byteLength > MAX_COMPRESSED_CACHE_BYTES) return;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(temporaryPath, compressed, { mode: 0o600, flag: "wx" });
     renameSync(temporaryPath, path);
   } catch {
     // Caching is optional, a write failure must not discard successfully fetched payment evidence
+    try {
+      unlinkSync(temporaryPath);
+    } catch {
+      /* The temporary file may not have been created */
+    }
   }
 }
 

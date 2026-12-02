@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,7 +44,8 @@ test("payment cache reuses complete history for seven days, scopes account and b
   const files = readdirSync(cacheDir).filter((name) => name.startsWith("payments-"));
   expect(files).toHaveLength(1);
   expect(files[0]).toStartWith("payments-v1-");
-  const stored = readFileSync(join(cacheDir, files[0]!), "utf8");
+  expect(files[0]).toEndWith(".json.zst");
+  const stored = Bun.zstdDecompressSync(readFileSync(join(cacheDir, files[0]!))).toString();
   expect(JSON.parse(stored).version).toBe(1);
   for (const secret of [auth.accountId, auth.accessToken, "private-id"])
     expect(stored).not.toContain(secret);
@@ -57,6 +59,60 @@ test("payment cache reuses complete history for seven days, scopes account and b
   expect(requests).toBe(5);
   await loadPayments({ ...options, noApi: true });
   expect(requests).toBe(5);
+});
+
+test("an existing plaintext payment v1 cache recovers damaged compression and keeps its fetch timestamp", async () => {
+  const cacheDir = mkdtempSync(join(tmpdir(), "payment-legacy-cache-"));
+  const savedAt = Date.parse("2026-10-02T00:00:00Z");
+  const baseUrl = "https://example.test";
+  const scope = createHash("sha256")
+    .update(JSON.stringify([baseUrl, auth.accountId]))
+    .digest("hex");
+  const legacy = join(cacheDir, `payments-v1-${scope}.json`);
+  const compressed = `${legacy}.zst`;
+  const fetched = await loadPayments({
+    auth,
+    noApi: false,
+    baseUrl,
+    now: savedAt,
+    fetchImpl: async () => Response.json(payload),
+  });
+  const normalized = {
+    ...fetched,
+    accountId: undefined,
+    transactions: fetched.transactions.map((transaction) => ({
+      ...transaction,
+      accountId: undefined,
+    })),
+  };
+  const expected = JSON.stringify({ version: 1, savedAt, history: normalized });
+  writeFileSync(
+    legacy,
+    JSON.stringify({
+      version: 1,
+      savedAt,
+      history: { ...normalized, accessToken: auth.accessToken },
+    }),
+  );
+  writeFileSync(compressed, "damaged zstd cache");
+  let requests = 0;
+  const replayed = await loadPayments({
+    auth,
+    noApi: false,
+    baseUrl,
+    cacheDir,
+    now: savedAt + 100,
+    fetchImpl: async () => {
+      requests++;
+      return Response.json(payload);
+    },
+  });
+  expect(requests).toBe(0);
+  expect(replayed.diagnostics.cacheHit).toBe(true);
+  expect(replayed.fetchedAt).toBe(fetched.fetchedAt);
+  expect(JSON.stringify(replayed)).not.toContain(auth.accessToken);
+  const migrated = JSON.parse(Bun.zstdDecompressSync(readFileSync(compressed)).toString());
+  expect(migrated).toEqual(JSON.parse(expected));
 });
 
 test("failed payment requests are never cached and malformed caches are ignored", async () => {
@@ -76,7 +132,10 @@ test("failed payment requests are never cached and malformed caches are ignored"
   expect(readdirSync(cacheDir)).toHaveLength(0);
   await loadPayments(options);
   const file = join(cacheDir, readdirSync(cacheDir)[0]!);
-  writeFileSync(file, '{"version":1,"savedAt":999999999999999,"history":{"transactions":[]}}');
+  writeFileSync(
+    file,
+    Bun.zstdCompressSync('{"version":1,"savedAt":999999999999999,"history":{"transactions":[]}}'),
+  );
   const recovered = await loadPayments(options);
   expect(recovered.complete).toBe(true);
   expect(requests).toBe(3);

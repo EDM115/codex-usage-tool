@@ -57,7 +57,9 @@ async function main(): Promise<void> {
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(pathToFileURL(reportPath).href);
     await page.waitForFunction(
-      () => (document.querySelector("#heatmap")?.children.length ?? 0) > 0,
+      () =>
+        document.querySelector('#report[aria-busy="false"]') &&
+        (document.querySelector("#heatmap")?.children.length ?? 0) > 0,
     );
     await page.locator("#mode").selectOption("daily");
     await page.locator("#chartStyle").selectOption("auto");
@@ -76,7 +78,9 @@ async function main(): Promise<void> {
       await page.locator("#themeSearch").fill(theme);
       await page.getByRole("option", { name: theme, exact: true }).click();
       await page.waitForFunction(
-        (name) => document.querySelector("#themePickerLabel")?.textContent === name,
+        (name) =>
+          document.querySelector("#themePickerLabel")?.textContent === name &&
+          !document.querySelector("[data-chart-loading]"),
         theme,
       );
       await page.evaluate(async () => {

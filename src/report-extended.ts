@@ -1,14 +1,18 @@
 import type { UsageDataset } from "./types";
 import type { ReportSection } from "./sections";
+import type { buildLocalToolActivity } from "./local-tool-activity";
 
 type Range = { from: string; to: string };
-type Point = { date: string; values: Record<string, number> };
+type Point = { date: string; values: Record<string, number>; details?: Record<string, string> };
 
 export function setupExtendedAnalytics(
   dataset: UsageDataset,
   sections: Set<ReportSection>,
   range: () => Range,
   appearance: () => UsageDataset["theme"],
+  localToolActivity?: () => ReturnType<typeof buildLocalToolActivity>,
+  bindTip?: (element: HTMLElement) => void,
+  workspaceSurfaceName: (raw: string) => string = (raw) => raw,
 ) {
   const byId = (id: string) => document.getElementById(id)!;
   const attrSelect = document.getElementById("attributionDimension") as HTMLSelectElement | null;
@@ -115,11 +119,12 @@ export function setupExtendedAnalytics(
             const value = point.values[key] ?? 0;
             const height = total > 0 ? (value / total) * 100 : 0;
             const description =
-              unit === "attribution"
+              point.details?.[key] ??
+              (unit === "attribution"
                 ? `${titleCase(key)} : ${percent(total ? (value / total) * 100 : 0)} of the day's attributed usage`
-                : `${titleCase(key)} : ${count(value)} ${unit}`;
+                : `${titleCase(key)} : ${count(value)} ${unit}`);
             return value > 0
-              ? `<span class="${selection.category && selection.category !== key ? "analytics-segment-muted" : ""}" style="height:${height}%;background:${color(index)}" title="${escape(description)}"></span>`
+              ? `<span class="${selection.category && selection.category !== key ? "analytics-segment-muted" : ""}" style="height:${height}%;background:${color(index)}" ${point.details ? `data-tip="${escape(description)}"` : `title="${escape(description)}"`}></span>`
               : "";
           })
           .join("");
@@ -144,6 +149,7 @@ export function setupExtendedAnalytics(
       .join("");
     const period = `${shown[0].date} - ${shown.at(-1)!.date}`;
     target.innerHTML = `<div class="analytics-chart-title"><strong>${showHeading ? escape(heading) : ""}</strong><span>${escape(unit === "attribution" ? `${selected?.date ?? period} UTC · share of daily usage` : `${selected?.date ?? period} UTC`)}</span></div><div class="analytics-bars${shown.length > 90 ? " analytics-bars-dense" : ""}">${bars}</div><div class="analytics-axis"><span>${escape(shown[0].date)}</span><span>${escape(shown.at(-1)!.date)}</span></div><div class="analytics-legend">${legend}</div>`;
+    if (bindTip) target.querySelectorAll<HTMLElement>("[data-tip]").forEach(bindTip);
     target.querySelectorAll<HTMLButtonElement>(".analytics-day").forEach((button) =>
       button.addEventListener("click", () => {
         const day = button.dataset.date ?? "";
@@ -170,7 +176,9 @@ export function setupExtendedAnalytics(
           ? `codex-usage-messages-${messagesSelect?.value ?? "model"}`
           : targetId === "pluginActivity"
             ? "codex-usage-plugin-activity"
-            : "codex-usage-skill-activity";
+            : targetId === "localToolActivity"
+              ? "codex-usage-local-tool-activity"
+              : "codex-usage-skill-activity";
     const shown = state.points.filter((point) => inRange(point.date));
     const totals = new Map<string, number>();
     for (const point of shown)
@@ -225,10 +233,11 @@ export function setupExtendedAnalytics(
             const categoryOpacity =
               selection.category && selection.category !== category ? 0.18 : 1;
             const detail =
-              state.unit === "attribution"
+              point.details?.[category] ??
+              (state.unit === "attribution"
                 ? `${titleCase(category)} : ${percent(Object.values(point.values).reduce((sum, row) => sum + row, 0) ? (value / Object.values(point.values).reduce((sum, row) => sum + row, 0)) * 100 : 0)}`
-                : `${titleCase(category)} : ${count(value)} ${state.unit}`;
-            return `<rect x="${x}" y="${y}" width="${barWidth}" height="${barHeight}" fill="${escape(color(categoryIndex))}" opacity="${categoryOpacity}"><title>${escape(`${point.date} - ${detail}`)}</title></rect>`;
+                : `${titleCase(category)} : ${count(value)} ${state.unit}`);
+            return `<rect x="${x}" y="${y}" width="${barWidth}" height="${barHeight}" fill="${escape(color(categoryIndex))}" opacity="${categoryOpacity}"><title>${escape(point.details?.[category] ?? `${point.date} - ${detail}`)}</title></rect>`;
           })
           .join("")}</g>`;
       })
@@ -289,7 +298,11 @@ export function setupExtendedAnalytics(
 
   function renderLimits() {
     if (!limitSelect) return;
-    const accounts = dataset.analytics?.accounts?.length ? dataset.analytics.accounts : dataset.analytics ? [dataset.analytics] : [];
+    const accounts = dataset.analytics?.accounts?.length
+      ? dataset.analytics.accounts
+      : dataset.analytics
+        ? [dataset.analytics]
+        : [];
     const dimension = (
       {
         feature: "thread_source",
@@ -298,6 +311,7 @@ export function setupExtendedAnalytics(
         turn: "turn_trigger",
       } as const
     )[limitSelect.value as "feature" | "model" | "surface" | "turn"];
+    if (!dimension) return;
     for (const minutes of [300, 10080]) {
       const target = byId(minutes === 300 ? "fiveHourLimits" : "weeklyLimits");
       if (!accounts.some((account) => account.planLimitHistory)) {
@@ -306,37 +320,48 @@ export function setupExtendedAnalytics(
         continue;
       }
       let hasMore = false;
-      const accountSections = accounts.map((account, accountIndex) => {
-        const label = account.accountLabel ?? `Account ${accountIndex + 1}`;
-        const heading = accounts.length > 1 ? `<h4>${escape(label)}</h4>` : "";
-        const history = account.planLimitHistory;
-        if (!history) return `${heading}<p class="section-copy">Plan limit history unavailable from the account API</p>`;
-        const periods = history.periods
-          .filter((period) => period.windowMinutes === minutes)
-          .sort((a, b) => b.startsAt.localeCompare(a.startsAt));
-        const shown = expandedLimits[String(minutes)] ? periods : periods.slice(0, 5);
-        hasMore ||= periods.length > 5;
-        const items = shown
-          .map((period, index) => {
-            const rows = period.breakdowns?.find((entry) => entry.dimension === dimension)?.rows;
-            const breakdown = rows
-              ? rows
-                  .map((row) => `<div class="analytics-limit-row"><span>${escape(titleCase(row.key))}</span><strong>${escape(basisPercent(row.basisPoints))}</strong></div>`)
-                  .join("")
-              : '<p class="section-copy">Breakdown unavailable</p>';
-            const asOf = history.dataAsOf && new Date(period.endsAt) > new Date(history.dataAsOf)
-              ? `<p class="section-copy">Usage as of ${escape(utcDate(history.dataAsOf, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }))} UTC</p>`
-              : "";
-            return `<details class="analytics-period"${index === 0 ? " open" : ""}><summary><span>${escape(periodLabel(period.startsAt, period.endsAt, minutes))} · ${escape(period.planType)}</span><strong>${escape(basisPercent(period.usedBasisPoints))}</strong></summary><div class="analytics-period-body">${asOf}${!period.accountingComplete ? '<p class="section-copy">Accounting is incomplete for this period</p>' : ""}${breakdown}</div></details>`;
-          })
-          .join("");
-        const caveats = [
-          history.approximate ? "Approximate usage" : "",
-          !history.coverageComplete ? "historical coverage is incomplete" : "",
-          dimension === "turn_trigger" ? "turn start covers Tasks only, so rows may not add up to the period total" : "",
-        ].filter(Boolean).join(", ");
-        return `${heading}${caveats ? `<div class="section-copy">${escape(caveats)}</div>` : ""}${items || '<p class="section-copy">No periods available</p>'}`;
-      }).join("");
+      const accountSections = accounts
+        .map((account, accountIndex) => {
+          const label = account.accountLabel ?? `Account ${accountIndex + 1}`;
+          const heading = accounts.length > 1 ? `<h4>${escape(label)}</h4>` : "";
+          const history = account.planLimitHistory;
+          if (!history)
+            return `${heading}<p class="section-copy">Plan limit history unavailable from the account API</p>`;
+          const periods = history.periods
+            .filter((period) => period.windowMinutes === minutes)
+            .sort((a, b) => b.startsAt.localeCompare(a.startsAt));
+          const shown = expandedLimits[String(minutes)] ? periods : periods.slice(0, 5);
+          hasMore ||= periods.length > 5;
+          const items = shown
+            .map((period, index) => {
+              const rows = period.breakdowns?.find((entry) => entry.dimension === dimension)?.rows;
+              const breakdown = rows
+                ? rows
+                    .map(
+                      (row) =>
+                        `<div class="analytics-limit-row"><span>${escape(titleCase(row.key))}</span><strong>${escape(basisPercent(row.basisPoints))}</strong></div>`,
+                    )
+                    .join("")
+                : '<p class="section-copy">Breakdown unavailable</p>';
+              const asOf =
+                history.dataAsOf && new Date(period.endsAt) > new Date(history.dataAsOf)
+                  ? `<p class="section-copy">Usage as of ${escape(utcDate(history.dataAsOf, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }))} UTC</p>`
+                  : "";
+              return `<details class="analytics-period"${index === 0 ? " open" : ""}><summary><span>${escape(periodLabel(period.startsAt, period.endsAt, minutes))} · ${escape(period.planType)}</span><strong>${escape(basisPercent(period.usedBasisPoints))}</strong></summary><div class="analytics-period-body">${asOf}${!period.accountingComplete ? '<p class="section-copy">Accounting is incomplete for this period</p>' : ""}${breakdown}</div></details>`;
+            })
+            .join("");
+          const caveats = [
+            history.approximate ? "Approximate usage" : "",
+            !history.coverageComplete ? "historical coverage is incomplete" : "",
+            dimension === "turn_trigger"
+              ? "turn start covers Tasks only, so rows may not add up to the period total"
+              : "",
+          ]
+            .filter(Boolean)
+            .join(", ");
+          return `${heading}${caveats ? `<div class="section-copy">${escape(caveats)}</div>` : ""}${items || '<p class="section-copy">No periods available</p>'}`;
+        })
+        .join("");
       target.innerHTML = `<h3>${minutes === 300 ? "5-hour limits" : "Weekly limits"}</h3>${accountSections}${hasMore ? `<button type="button" class="analytics-show-more" data-minutes="${minutes}">${expandedLimits[String(minutes)] ? "Show less" : "Show more"}</button>` : ""}`;
       target.querySelector(".analytics-show-more")?.addEventListener("click", () => {
         expandedLimits[String(minutes)] = !expandedLimits[String(minutes)];
@@ -436,8 +461,15 @@ export function setupExtendedAnalytics(
           chat.title === "Guardian review"
             ? `${chat.title} (${chat.chatCount} ${chat.chatCount === 1 ? "chat" : "chats"})`
             : chat.title;
-        const accountIndex = dataset.analytics?.accounts?.findIndex((account) => account.accountId === chat.accountId) ?? -1;
-        const accountLabel = accountIndex >= 0 ? dataset.analytics?.accounts?.[accountIndex]?.accountLabel ?? `Account ${accountIndex + 1}` : undefined;
+        const accountIndex =
+          dataset.analytics?.accounts?.findIndex(
+            (account) => account.accountId === chat.accountId,
+          ) ?? -1;
+        const accountLabel =
+          accountIndex >= 0
+            ? (dataset.analytics?.accounts?.[accountIndex]?.accountLabel ??
+              `Account ${accountIndex + 1}`)
+            : undefined;
         return `<details class="analytics-chat"><summary><span>${escape(displayTitle)}</span><strong>${escape(percent(chat.weeklyLimitPercent))}</strong><strong>${escape(credits(chat.balanceUsageCredits))}</strong></summary><div class="analytics-chat-details">${accountLabel ? `<div><strong>Account</strong> ${escape(accountLabel)}</div>` : ""}<div><strong>Source</strong> ${escape(chat.sourceLabels.join(", "))}</div><div><strong>Model</strong> ${models || "Unavailable"}</div><div><strong>Effort</strong> ${efforts || "Unavailable"}</div><div><strong>Speed</strong> ${speeds || "Unavailable"}</div>${chat.dataStatus === "unavailable" ? "<p>Usage unavailable for this chat</p>" : ""}</div></details>`;
       })
       .join(
@@ -449,12 +481,14 @@ export function setupExtendedAnalytics(
     });
   }
 
-  function renderTools() {
-    if (!sections.has("skills")) return;
-    for (const [kind, id] of [
-      ["plugin", "pluginActivity"],
-      ["skill", "skillActivity"],
+  function renderTools(selected?: string) {
+    for (const [view, kind, id] of [
+      ["plugins", "plugin", "pluginActivity"],
+      ["skills", "skill", "skillActivity"],
     ] as const) {
+      if (selected && view !== selected) continue;
+      const target = byId(id);
+      if (!target) continue;
       const source =
         kind === "plugin" ? dataset.analytics?.pluginUsage : dataset.analytics?.skillUsage;
       const points =
@@ -464,12 +498,18 @@ export function setupExtendedAnalytics(
           return { date: bucket.date, values };
         }) ?? [];
       chart(
-        byId(id),
+        target,
         points,
         kind === "plugin" ? "Plugins called" : "Skills used",
         kind === "plugin" ? "calls" : "uses",
         false,
       );
+    }
+    const local = (!selected || selected === "local") && byId("localToolActivity");
+    if (local && localToolActivity) {
+      const { points, caption } = localToolActivity();
+      byId("localToolSummary").textContent = caption;
+      chart(local, points, "Local tool calls", "calls", false);
     }
   }
 
@@ -484,7 +524,8 @@ export function setupExtendedAnalytics(
         const raw = String(
           kind === "model" ? (row.model ?? "other") : (row.client_id ?? row.clientId ?? "other"),
         );
-        const key = kind === "model" ? (/^other$/i.test(raw) ? "other" : raw) : surfaceName(raw);
+        const key =
+          kind === "model" ? (/^other$/i.test(raw) ? "other" : raw) : workspaceSurfaceName(raw);
         values[key] = (values[key] ?? 0) + Number(row.turns ?? 0);
       }
       const classified = Object.values(values).reduce((sum, value) => sum + value, 0);
@@ -500,23 +541,6 @@ export function setupExtendedAnalytics(
     );
   }
 
-  function surfaceName(raw: string) {
-    const name = raw.toUpperCase();
-    if (["CODEX_DESKTOP_APP", "CODEX_WORK_DESKTOP", "DESKTOP_APP"].includes(name))
-      return "Desktop App";
-    if (["CODEX_IDE_VSCODE", "IDE_VSCODE", "VSCODE"].includes(name)) return "Vscode";
-    if (["CODEX_SDK", "SDK"].includes(name)) return "Sdk";
-    if (["CODEX_WORK_WEB", "CODEX_WEB"].includes(name)) return "Work Web";
-    if (["CODEX_CLI", "CLI"].includes(name)) return "Cli";
-    if (["CODEX_GITHUB", "GITHUB_CODE_REVIEW"].includes(name)) return "GitHub Code Review";
-    if (["SERVICE_EXEC", "CODEX_EXEC", "EXEC"].includes(name)) return "Exec";
-    if (name === "CODEX_WORK_MOBILE") return "Mobile";
-    return "other";
-  }
-
-  attrSelect?.addEventListener("change", renderAttribution);
-  messagesSelect?.addEventListener("change", renderMessages);
-  limitSelect?.addEventListener("change", renderLimits);
   return Object.assign(
     () => {
       renderAttribution();
@@ -525,7 +549,7 @@ export function setupExtendedAnalytics(
       renderTools();
       renderMessages();
     },
-    { exportChartSvg },
+    { renderAttribution, renderLimits, renderChats, renderTools, renderMessages, exportChartSvg },
   );
 }
 

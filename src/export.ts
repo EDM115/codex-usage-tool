@@ -1,4 +1,5 @@
 import type { ProgressSink } from "./progress";
+import type { ModelCatalog } from "./model-catalog";
 import type { UsageDataset, WhamAnalytics } from "./types";
 
 import { writeFileSync } from "node:fs";
@@ -8,6 +9,8 @@ import { topChatTitle } from "./analytics-extended";
 import { renderCapabilitiesPieSvg, renderChartSvg, renderHeatmapSvg, renderRoiSvg } from "./render";
 import { renderExtendedChartSvgs } from "./render-extended";
 import { renderReportHtml } from "./report-html";
+import { buildCombinedPlatformUsage } from "./platform-combined";
+import { platformSnapshots, platformSourceArtifactName } from "./platform-data";
 import { REPORT_SECTIONS, type ReportSection } from "./sections";
 import { ensureDir } from "./util";
 
@@ -28,6 +31,7 @@ export async function writeOutputs(
     includePng: boolean;
     reportOnly?: boolean;
     sections?: ReportSection[];
+    pricingCatalog?: ModelCatalog;
     progress?: ProgressSink;
   },
 ): Promise<ExportResult> {
@@ -39,10 +43,17 @@ export async function writeOutputs(
   const prepareAnalytics = (analytics: WhamAnalytics): WhamAnalytics => ({
     ...analytics,
     accounts: analytics.accounts?.map(prepareAnalytics),
-    topChats: includeChats && analytics.topChats ? {
-      ...analytics.topChats,
-      chats: analytics.topChats.chats.map((chat) => ({ ...chat, title: topChatTitle(chat.title), updatedAt: chat.updatedAt ?? threadDates.get(chat.threadId) ?? undefined })),
-    } : undefined,
+    topChats:
+      includeChats && analytics.topChats
+        ? {
+            ...analytics.topChats,
+            chats: analytics.topChats.chats.map((chat) => ({
+              ...chat,
+              title: topChatTitle(chat.title),
+              updatedAt: chat.updatedAt ?? threadDates.get(chat.threadId) ?? undefined,
+            })),
+          }
+        : undefined,
     tasks: options.sections && !options.sections.includes("cloud") ? undefined : analytics.tasks,
   });
   const reportDataset: UsageDataset = {
@@ -57,6 +68,7 @@ export async function writeOutputs(
   };
   const files: string[] = [];
   const warnings: string[] = [];
+  const combined = reportDataset.platform ? buildCombinedPlatformUsage(reportDataset) : undefined;
 
   const dataPath = join(outDir, "usage-data.json");
   writeFileSync(dataPath, JSON.stringify(reportDataset, null, 2), "utf8");
@@ -69,6 +81,8 @@ export async function writeOutputs(
     renderReportHtml(
       { ...reportDataset, local: { ...reportDataset.local, threads: [] } },
       options.sections,
+      combined,
+      options.pricingCatalog,
     ),
     "utf8",
   );
@@ -78,83 +92,60 @@ export async function writeOutputs(
   const csvPath = join(outDir, "cost-estimate.csv");
   writeFileSync(csvPath, costCsv(dataset), "utf8");
   files.push(csvPath);
-  options.progress?.step("Generated CSV estimate");
+  const platformCostSources = platformSnapshots(reportDataset);
+  for (const [index, source] of platformCostSources.entries()) {
+    if (!source.costs.length) continue;
+    const platformCsvPath = join(outDir, platformSourceArtifactName("platform-costs.csv", index));
+    const rows = [
+      ["date", "amount", "currency"],
+      ...source.costs.map(({ date, amount, currency }) => [date, String(amount), currency]),
+    ];
+    writeFileSync(platformCsvPath, csvRows(rows), "utf8");
+    files.push(platformCsvPath);
+  }
+  options.progress?.step(
+    platformCostSources.some((source) => source.costs.length)
+      ? "Generated CSV estimate and Platform costs"
+      : "Generated CSV estimate",
+  );
 
   const svgOutputs: SvgOutput[] = [];
 
   if (!options.reportOnly) {
-    const extendedCharts = renderExtendedChartSvgs(
-      reportDataset,
-      options.sections ?? REPORT_SECTIONS,
-    );
-    const plannedSvg = svgOutputCount() + extendedCharts.length;
+    const sections = options.sections ?? REPORT_SECTIONS;
+    const enabled = new Set(sections);
+    const chartDays = combined?.daily ?? dataset.daily;
+    const extendedCharts = renderExtendedChartSvgs(reportDataset, sections, options.pricingCatalog);
+    const plannedSvg =
+      (enabled.has("intensity") ? 3 : 0) +
+      (enabled.has("trend") ? 6 : 0) +
+      Number(enabled.has("roi")) +
+      Number(enabled.has("skills")) +
+      extendedCharts.length;
     options.progress?.status(`Generating ${plannedSvg} SVG`);
-    let svgIndex = 0;
+    const writeChart = (name: string, svg: string) => {
+      const path = join(outDir, `${name}.svg`);
+      writeFileSync(path, svg, "utf8");
+      files.push(path);
+      svgOutputs.push({ path, svg });
+      options.progress?.statusProgress(
+        `Generating SVG ${svgOutputs.length}/${plannedSvg}`,
+        svgOutputs.length,
+        plannedSvg,
+      );
+    };
 
     for (const mode of ["daily", "weekly", "cumulative"] as const) {
-      const heatmap = renderHeatmapSvg(dataset, mode);
-      const heatmapPath = join(outDir, `heatmap-${mode}.svg`);
-      writeFileSync(heatmapPath, heatmap, "utf8");
-      files.push(heatmapPath);
-      svgOutputs.push({ path: heatmapPath, svg: heatmap });
-      svgIndex += 1;
-      options.progress?.statusProgress(
-        `Generating SVG ${svgIndex}/${plannedSvg}`,
-        svgIndex,
-        plannedSvg,
-      );
-
-      for (const style of ["bar", "area"] as const) {
-        const styledChart = renderChartSvg(dataset, mode, style);
-        const styledPath = join(outDir, `${style}-${mode}.svg`);
-        writeFileSync(styledPath, styledChart, "utf8");
-        files.push(styledPath);
-        svgOutputs.push({ path: styledPath, svg: styledChart });
-        svgIndex += 1;
-        options.progress?.statusProgress(
-          `Generating SVG ${svgIndex}/${plannedSvg}`,
-          svgIndex,
-          plannedSvg,
-        );
+      if (enabled.has("intensity"))
+        writeChart(`heatmap-${mode}`, renderHeatmapSvg(dataset, mode, chartDays));
+      if (enabled.has("trend")) {
+        for (const style of ["bar", "area"] as const)
+          writeChart(`${style}-${mode}`, renderChartSvg(dataset, mode, style, chartDays));
       }
     }
-
-    const roi = renderRoiSvg(dataset);
-    const roiPath = join(outDir, "roi.svg");
-    writeFileSync(roiPath, roi, "utf8");
-    files.push(roiPath);
-    svgOutputs.push({ path: roiPath, svg: roi });
-    svgIndex += 1;
-    options.progress?.statusProgress(
-      `Generating SVG ${svgIndex}/${plannedSvg}`,
-      svgIndex,
-      plannedSvg,
-    );
-
-    const capabilitiesPie = renderCapabilitiesPieSvg(dataset);
-    const capabilitiesPiePath = join(outDir, "skills-plugins-pie.svg");
-    writeFileSync(capabilitiesPiePath, capabilitiesPie, "utf8");
-    files.push(capabilitiesPiePath);
-    svgOutputs.push({ path: capabilitiesPiePath, svg: capabilitiesPie });
-    svgIndex += 1;
-    options.progress?.statusProgress(
-      `Generating SVG ${svgIndex}/${plannedSvg}`,
-      svgIndex,
-      plannedSvg,
-    );
-
-    for (const chart of extendedCharts) {
-      const chartPath = join(outDir, `${chart.name}.svg`);
-      writeFileSync(chartPath, chart.svg, "utf8");
-      files.push(chartPath);
-      svgOutputs.push({ path: chartPath, svg: chart.svg });
-      svgIndex += 1;
-      options.progress?.statusProgress(
-        `Generating SVG ${svgIndex}/${plannedSvg}`,
-        svgIndex,
-        plannedSvg,
-      );
-    }
+    if (enabled.has("roi")) writeChart("roi", renderRoiSvg(dataset));
+    if (enabled.has("skills")) writeChart("skills-plugins-pie", renderCapabilitiesPieSvg(dataset));
+    for (const chart of extendedCharts) writeChart(chart.name, chart.svg);
 
     options.progress?.statusDone(`Generated ${svgOutputs.length} SVG`);
 
@@ -192,7 +183,7 @@ export function outputProgressWeights(options: {
   if (options.reportOnly) {
     return [
       1, // Write usage-data.json
-      1, // Write cost-estimate.csv
+      1, // Write cost CSV files
       1, // Write usage-report.html
     ];
   }
@@ -200,21 +191,17 @@ export function outputProgressWeights(options: {
   return options.includePng
     ? [
         1, // Write usage-data.json
-        1, // Write cost-estimate.csv
+        1, // Write cost CSV files
         1, // Write usage-report.html
         2, // Render the batch of SVG heatmaps and charts
         4, // Rasterize every SVG to PNG, native rendering is the most expensive export step
       ]
     : [
         1, // Write usage-data.json
-        1, // Write cost-estimate.csv
+        1, // Write cost CSV files
         1, // Write usage-report.html
         2, // Render the batch of SVG heatmaps and charts
       ];
-}
-
-function svgOutputCount(): number {
-  return 11;
 }
 
 async function tryWritePng(
@@ -263,6 +250,10 @@ function costCsv(dataset: UsageDataset): string {
     ]),
   ];
 
+  return csvRows(rows);
+}
+
+function csvRows(rows: string[][]): string {
   return rows.map((row) => row.map(csvCell).join(",")).join("\n") + "\n";
 }
 

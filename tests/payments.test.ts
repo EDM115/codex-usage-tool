@@ -318,7 +318,12 @@ test("mergePaymentHistories lets a current complete API snapshot supersede older
 
 test("dated spend preserves invoice dates and applies monthly overrides once", () => {
   const history = emptyPaymentHistory();
-  const renewal = { month: "2026-11", paidAt: "2026-11-04", amountUsd: 240, fingerprint: "a".repeat(64) };
+  const renewal = {
+    month: "2026-11",
+    paidAt: "2026-11-04",
+    amountUsd: 240,
+    fingerprint: "a".repeat(64),
+  };
   history.transactions = [
     renewal,
     renewal,
@@ -336,5 +341,7 @@ test("dated spend preserves invoice dates and applies monthly overrides once", (
   });
 
   history.overrides["2026-11"] = 0;
-  expect(Object.entries(paymentDateTotals(history)).filter(([date]) => date.startsWith("2026-11"))).toEqual([["2026-11-01", 0]]);
+  expect(
+    Object.entries(paymentDateTotals(history)).filter(([date]) => date.startsWith("2026-11")),
+  ).toEqual([["2026-11-01", 0]]);
 });

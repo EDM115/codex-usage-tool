@@ -1,18 +1,42 @@
 import type { ProgressSink } from "./progress";
+import type { AuditFact, DelegationEdge } from "./local-audit";
+import type { CachedRollout } from "./parse-cache";
 import type {
   CapabilityUsageEvent,
   CodexHome,
   CyberAccessProgram,
   LocalThreadSummary,
   ThreadMetadata,
+  TimingSample,
   TokenEvent,
 } from "./types";
 
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { discoverFromSqlite } from "./sqlite";
+import { isTimingSample, mergeTimingSamples } from "./observations";
 import { createCapabilityEvidenceTracker, extractCapabilityUsageEvents } from "./capabilities";
+import {
+  auditCyberAccessProgram,
+  auditIdentifier,
+  auditNonNegativeInteger,
+  auditTimestampMs,
+  dailyAssistantMessageCoverage,
+  delegationEdge,
+  headroomAuditFacts,
+  homeAuditIdentity,
+  materializeAuditFact,
+  mergeAuditFacts,
+  mergeDelegationEdges,
+  parentThreadFromSource,
+  threadAuditIdentity,
+  toolAuditFact,
+  turnAuditFact,
+  uniqueDelegationParents,
+  withAuditHome,
+} from "./local-audit";
 import {
   loadRolloutParseCache,
   ROLLOUT_PARSE_CACHE_VERSION,
@@ -32,7 +56,10 @@ import {
 
 export type RolloutCollection = {
   events: TokenEvent[];
+  timingSamples: TimingSample[];
   capabilityEvents: CapabilityUsageEvent[];
+  auditFacts: AuditFact[];
+  delegationEdges: DelegationEdge[];
   threads: LocalThreadSummary[];
   rolloutFiles: number;
   sqliteDatabases: number;
@@ -56,6 +83,8 @@ export type RolloutCollection = {
     missingRoots: string[];
   };
 };
+
+type ParsedRollout = Omit<CachedRollout, "size" | "mtimeMs">;
 
 export async function collectRolloutEvents(options: {
   homes: CodexHome[];
@@ -109,6 +138,11 @@ export async function collectRolloutEvents(options: {
 
   const parseErrors: Array<{ path: string; line?: number; error: string }> = [...discoveryErrors];
   const eventMap = new Map<string, TokenEvent>();
+  const timingSamples: TimingSample[] = [];
+  const auditFacts: AuditFact[] = [];
+  const messageCoverage: Extract<AuditFact, { kind: "assistant-message-coverage" }>[] = [];
+  const delegationEvidence = [...sqlite.delegationEdges];
+  const sqliteChildren = new Set(sqlite.delegationEdges.map(({ childThreadId }) => childThreadId));
   const capabilityEventMap = new Map<string, CapabilityUsageEvent>();
   const parseCache = loadRolloutParseCache(options.cacheDir);
   const cacheStats: RolloutCollection["cache"] = {
@@ -142,21 +176,24 @@ export async function collectRolloutEvents(options: {
       continue;
     }
 
-    const home = homeForRollout(options.homes, rolloutPath);
+    const home = homeForRollout(
+      options.homes,
+      rolloutPath,
+      sqlite.homeByRolloutPath.get(rolloutPath),
+    );
 
     const cached = parseCache.entries.get(rolloutPath);
-    let parsedRollout: {
-      events: TokenEvent[];
-      capabilityEvents: CapabilityUsageEvent[];
-      parseErrors: Array<{ path: string; line?: number; error: string }>;
-    };
+    const unchanged =
+      cached && cached.size === fileState.size && cached.mtimeMs === fileState.mtimeMs
+        ? cached
+        : undefined;
+    let parsedRollout: ParsedRollout;
 
-    if (cached && cached.size === fileState.size && cached.mtimeMs === fileState.mtimeMs) {
-      parsedRollout = {
-        events: cached.events,
-        capabilityEvents: cached.capabilityEvents,
-        parseErrors: cached.parseErrors,
-      };
+    if (
+      unchanged &&
+      (unchanged.turnDimensions || !unchanged.auditFacts.some((fact) => fact.kind === "turn"))
+    ) {
+      parsedRollout = unchanged;
       cacheStats.hits += 1;
       cacheStats.reusedBytes += fileState.size;
     } else {
@@ -179,14 +216,28 @@ export async function collectRolloutEvents(options: {
           path: rolloutPath,
           error: error instanceof Error ? error.message : String(error),
         });
-        options.progress?.statusProgress(message, rolloutIndex, paths.size);
-
-        continue;
+        if (!unchanged) {
+          options.progress?.statusProgress(message, rolloutIndex, paths.size);
+          continue;
+        }
+        parsedRollout = unchanged;
+        cacheStats.reusedBytes += fileState.size;
       }
     }
 
     parsedFiles += 1;
     parseErrors.push(...parsedRollout.parseErrors);
+    for (const sample of parsedRollout.timingSamples) {
+      timingSamples.push({ ...sample, date: dateKey(sample.observedAt, options.timezone) });
+    }
+    const auditHome = homeAuditIdentity(home);
+    for (const fact of parsedRollout.auditFacts) {
+      if (fact.kind === "assistant-message-coverage") messageCoverage.push(fact);
+      else auditFacts.push(materializeAuditFact(withAuditHome(fact, auditHome), options.timezone));
+    }
+    for (const edge of parsedRollout.delegationEdges) {
+      if (!sqliteChildren.has(edge.childThreadId)) delegationEvidence.push(edge);
+    }
 
     for (const cachedEvent of parsedRollout.events) {
       const event = materializeTokenEvent(cachedEvent, home, options.timezone);
@@ -220,15 +271,34 @@ export async function collectRolloutEvents(options: {
     );
   }
 
-  pruneCacheEntries(parseCache.entries, options.homes, paths);
-  cacheStats.writeError = saveRolloutParseCache(options.cacheDir, parseCache);
+  const prunedCache = pruneCacheEntries(parseCache.entries, options.homes, paths);
+  if (
+    prunedCache ||
+    cacheStats.misses > 0 ||
+    cacheStats.invalidations > 0 ||
+    !parseCache.loadedCompressed
+  ) {
+    cacheStats.writeError = saveRolloutParseCache(options.cacheDir, parseCache);
+  }
+  for (const fact of sqlite.auditFacts)
+    auditFacts.push(materializeAuditFact(fact, options.timezone));
+  for (const fact of dailyAssistantMessageCoverage(messageCoverage, options.timezone))
+    auditFacts.push(fact);
+  const delegationEdges = mergeDelegationEdges(delegationEvidence);
+  const parentByChild = uniqueDelegationParents(delegationEdges);
 
   return {
     events: [...eventMap.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
+    timingSamples: mergeTimingSamples(timingSamples, options.from, options.to) ?? [],
+    auditFacts: mergeAuditFacts(auditFacts, options.from, options.to),
+    delegationEdges,
     capabilityEvents: [...capabilityEventMap.values()].sort((a, b) =>
       a.timestamp.localeCompare(b.timestamp),
     ),
-    threads: sqlite.threads,
+    threads: sqlite.threads.map((thread) => ({
+      ...thread,
+      parentThreadId: parentByChild.get(thread.threadId),
+    })),
     rolloutFiles: paths.size,
     sqliteDatabases: sqlite.sqliteDatabases,
     sqliteThreads: sqlite.sqliteThreads,
@@ -256,13 +326,14 @@ async function parseRolloutFile(args: {
   rolloutPath: string;
   home: CodexHome;
   metadataByThreadId: Map<string, ThreadMetadata>;
-}): Promise<{
-  events: TokenEvent[];
-  capabilityEvents: CapabilityUsageEvent[];
-  parseErrors: Array<{ path: string; line?: number; error: string }>;
-}> {
+}): Promise<ParsedRollout> {
   const out: TokenEvent[] = [];
+  const timingSamples: TimingSample[] = [];
   const capabilityEvents: CapabilityUsageEvent[] = [];
+  const auditFacts: AuditFact[] = [];
+  const delegationEdges: DelegationEdge[] = [];
+  const auditHome = homeAuditIdentity(args.home);
+  const assistantItems = new Map<string, { minute: number; measured: boolean; model?: string }>();
   const parseErrors: Array<{ path: string; line?: number; error: string }> = [];
   const capabilityTracker = createCapabilityEvidenceTracker();
   const lines = readJsonlLines(args.rolloutPath);
@@ -273,6 +344,11 @@ async function parseRolloutFile(args: {
   let currentReasoningEffortAttribution: TokenEvent["reasoningEffortAttribution"];
   let currentServiceTier: string | undefined;
   let currentCyberAccessProgram: CyberAccessProgram = "standard";
+  let recordedThreadTier: string | undefined;
+  let recordedSessionProgram: CyberAccessProgram | undefined;
+  let recordedTurnContext:
+    | { id: string; model?: string; effort?: string; tier?: string; program?: CyberAccessProgram }
+    | undefined;
   let currentSource: string | undefined;
   const pendingTierEvents = new Map<string, TokenEvent[]>();
   let previousTotal = ZERO_BREAKDOWN;
@@ -281,6 +357,36 @@ async function parseRolloutFile(args: {
   let sawSessionMeta = false;
   let suppressingForkCopies = false;
   let forkCopyAnchorMs = 0;
+  let forkStartedAt: number | undefined;
+  let spawnedThread = false;
+  let activeTurn: { id: string; outputTokens: number } | undefined;
+
+  function recordTiming(
+    kind: TimingSample["kind"],
+    key: string[],
+    completedAt: number,
+    outputTokens: number,
+    durationMs: number,
+    timeToFirstTokenMs?: number,
+  ): boolean {
+    if (auditTimestampMs(completedAt) === undefined) return false;
+    const observedAt = new Date(completedAt).toISOString();
+    const id = createHash("sha256")
+      .update(JSON.stringify([kind, threadId, ...key]))
+      .digest("hex");
+    const sample = {
+      id,
+      kind,
+      observedAt,
+      date: observedAt.slice(0, 10),
+      durationMs,
+      outputTokens,
+      timeToFirstTokenMs,
+    };
+    if (!isTimingSample(sample)) return false;
+    timingSamples.push(sample);
+    return true;
+  }
 
   function setCurrentModel(
     nextModel: string | undefined,
@@ -288,6 +394,7 @@ async function parseRolloutFile(args: {
   ): void {
     if (nextModel && nextModel !== currentModel) {
       currentServiceTier = undefined;
+      recordedThreadTier = undefined;
     }
 
     currentModel = nextModel;
@@ -309,6 +416,9 @@ async function parseRolloutFile(args: {
     try {
       parsed = JSON.parse(line);
     } catch (error) {
+      activeTurn = undefined;
+      recordedTurnContext = undefined;
+      recordedThreadTier = undefined;
       parseErrors.push({
         path: args.rolloutPath,
         line: index + 1,
@@ -328,6 +438,10 @@ async function parseRolloutFile(args: {
 
       sawSessionMeta = true;
       threadId = payload.id ?? payload.session_id ?? threadId;
+      const spawnEdge = delegationEdge(parentThreadFromSource(payload.source), threadId);
+      const edge = spawnEdge ?? delegationEdge(payload.parent_thread_id, threadId);
+      if (edge) delegationEdges.push(edge);
+      spawnedThread = spawnEdge !== undefined;
       const metadata = args.metadataByThreadId.get(threadId);
       const metaModel = firstString(payload.model);
 
@@ -348,29 +462,50 @@ async function parseRolloutFile(args: {
       }
 
       currentSource = firstString(payload.originator, payload.thread_source, metadata?.source);
-      currentCyberAccessProgram = cyberAccessProgram(payload.cyber_access_program);
+      recordedSessionProgram = auditCyberAccessProgram(
+        payload.cyber_access_program ?? payload.cyberAccessProgram,
+      );
+      currentCyberAccessProgram = recordedSessionProgram ?? "standard";
+      recordedThreadTier = firstString(payload.service_tier, payload.serviceTier);
       const metaTimestampMs = timestampMs(parsed.timestamp);
 
-      if (metaTimestampMs !== undefined && isForkedSessionMeta(payload)) {
+      if (
+        metaTimestampMs !== undefined &&
+        (spawnedThread || typeof payload.forked_from_id === "string")
+      ) {
         suppressingForkCopies = true;
         forkCopyAnchorMs = metaTimestampMs;
+        forkStartedAt = metaTimestampMs;
       }
 
       continue;
     }
 
-    if (suppressingForkCopies) {
-      const recordTimestampMs = timestampMs(parsed.timestamp);
-
-      if (recordTimestampMs !== undefined && recordTimestampMs - forkCopyAnchorMs >= 1_000) {
+    const recordTime = timestampMs(parsed.timestamp);
+    if (suppressingForkCopies && recordTime !== undefined) {
+      const startedSpawn =
+        spawnedThread &&
+        type === "event_msg" &&
+        payload?.type === "task_started" &&
+        auditIdentifier(payload.turn_id) &&
+        recordTime >= (forkStartedAt ?? 0);
+      if (startedSpawn || recordTime - forkCopyAnchorMs >= 1_000) {
         suppressingForkCopies = false;
-      } else if (recordTimestampMs !== undefined) {
-        forkCopyAnchorMs = recordTimestampMs;
+      } else {
+        forkCopyAnchorMs = recordTime;
       }
     }
 
     if (suppressingForkCopies && !(type === "event_msg" && payload?.type === "token_count")) {
       continue;
+    }
+
+    const canRecordAudit =
+      !suppressingForkCopies &&
+      (forkStartedAt === undefined || (recordTime !== undefined && recordTime >= forkStartedAt));
+    if (type === "compacted" && canRecordAudit) {
+      const base = threadAuditIdentity("compaction", threadId, recordTime, recordTime);
+      if (base) auditFacts.push({ ...base, kind: "compaction" });
     }
 
     if (!suppressingForkCopies) {
@@ -390,7 +525,13 @@ async function parseRolloutFile(args: {
     }
 
     if (type === "turn_context") {
-      currentCyberAccessProgram = cyberAccessProgram(payload.cyber_access_program);
+      if (activeTurn && typeof payload.turn_id === "string" && payload.turn_id !== activeTurn.id)
+        activeTurn = undefined;
+      const program = auditCyberAccessProgram(
+        payload.cyber_access_program ?? payload.cyberAccessProgram,
+      );
+      currentCyberAccessProgram = program ?? "standard";
+      const turnId = auditIdentifier(payload.turn_id ?? activeTurn?.id);
       const turnModel = firstString(payload.model);
 
       if (turnModel) {
@@ -407,6 +548,14 @@ async function parseRolloutFile(args: {
         currentReasoningEffort = turnReasoningEffort;
         currentReasoningEffortAttribution = "observed";
       }
+      if (turnId)
+        recordedTurnContext = {
+          id: turnId,
+          model: turnModel,
+          effort: turnReasoningEffort,
+          tier: firstString(payload.service_tier, payload.serviceTier),
+          program,
+        };
 
       continue;
     }
@@ -438,6 +587,7 @@ async function parseRolloutFile(args: {
         collaborationSettings.service_tier,
         collaborationSettings.serviceTier,
       );
+      recordedThreadTier = nextServiceTier;
 
       if (nextServiceTier && currentModel) {
         for (const event of pendingTierEvents.get(currentModel) ?? []) {
@@ -453,9 +603,130 @@ async function parseRolloutFile(args: {
       continue;
     }
 
-    if (type !== "event_msg" || payload?.type !== "token_count") {
+    if (type !== "event_msg") continue;
+
+    if (payload?.type === "task_started") {
+      activeTurn =
+        typeof payload.turn_id === "string" && payload.turn_id
+          ? { id: payload.turn_id, outputTokens: 0 }
+          : undefined;
+    } else if (
+      payload?.type === "task_complete" ||
+      payload?.type === "task_failed" ||
+      payload?.type === "turn_aborted"
+    ) {
+      const turn = activeTurn;
+      if (turn && (payload.turn_id === turn.id || payload.turn_id == null)) activeTurn = undefined;
+      if (
+        payload.type === "task_complete" &&
+        turn &&
+        payload.turn_id === turn.id &&
+        typeof payload.duration_ms === "number"
+      ) {
+        const ttft = payload.time_to_first_token_ms;
+        const timeToFirstTokenMs =
+          Number.isSafeInteger(ttft) && ttft >= 0 && ttft <= payload.duration_ms ? ttft : undefined;
+        recordTiming(
+          "turn",
+          [turn.id],
+          timestampMs(parsed.timestamp) ?? 0,
+          turn.outputTokens,
+          payload.duration_ms,
+          timeToFirstTokenMs,
+        );
+      }
+      if (canRecordAudit) {
+        const outcome =
+          payload.type === "turn_aborted"
+            ? "interrupted"
+            : payload.type === "task_failed"
+              ? "failed"
+              : "completed";
+        const turnId = payload.turn_id ?? turn?.id;
+        const matchedContext = recordedTurnContext?.id === turnId ? recordedTurnContext : undefined;
+        const matchedTurn = matchedContext || (turn !== undefined && turn.id === turnId);
+        const fact = turnAuditFact(threadId, turnId, recordTime, outcome, {
+          durationMs: payload.duration_ms,
+          timeToFirstTokenMs: payload.time_to_first_token_ms,
+          model:
+            firstString(payload.model) ??
+            matchedContext?.model ??
+            (currentModelAttribution === "observed" ? currentModel : undefined),
+          effort:
+            firstString(payload.reasoning_effort, payload.reasoningEffort, payload.effort) ??
+            matchedContext?.effort ??
+            (currentReasoningEffortAttribution === "observed" ? currentReasoningEffort : undefined),
+          serviceTier:
+            firstString(payload.service_tier, payload.serviceTier) ??
+            matchedContext?.tier ??
+            (matchedTurn ? recordedThreadTier : undefined),
+          cyberAccessProgram:
+            auditCyberAccessProgram(payload.cyber_access_program ?? payload.cyberAccessProgram) ??
+            matchedContext?.program ??
+            (matchedTurn ? recordedSessionProgram : undefined),
+        });
+        if (fact) auditFacts.push(fact);
+      }
+    } else if (payload?.type === "item_completed" && payload.item?.type === "AgentMessage") {
+      const {
+        item,
+        turn_id: turnId,
+        started_at_ms: startedAt,
+        completed_at_ms: completedAt,
+        content_token_count: outputTokens,
+      } = payload;
+      let measured = false;
+      if (
+        typeof item.id === "string" &&
+        item.id &&
+        typeof turnId === "string" &&
+        turnId &&
+        Number.isSafeInteger(startedAt) &&
+        startedAt > 0
+      ) {
+        measured = recordTiming(
+          "assistant-message",
+          [turnId, item.id],
+          completedAt,
+          outputTokens,
+          completedAt - startedAt,
+        );
+      }
+      const observedAt = auditTimestampMs(completedAt) ?? recordTime;
+      if (
+        canRecordAudit &&
+        observedAt !== undefined &&
+        auditIdentifier(turnId) &&
+        auditIdentifier(item.id)
+      ) {
+        const key = `${turnId}\t${item.id}`;
+        const minute = Math.floor(observedAt / 60_000) * 60_000;
+        const previous = assistantItems.get(key);
+        const model =
+          currentModelAttribution === "observed" ? auditIdentifier(currentModel) : undefined;
+        if (!previous || (!previous.measured && measured))
+          assistantItems.set(key, { minute, measured, model: previous?.model ?? model });
+      }
+    } else if (payload?.type === "item_completed" && canRecordAudit) {
+      const fact = toolAuditFact(
+        threadId,
+        payload.turn_id ?? activeTurn?.id,
+        payload.item,
+        recordTime,
+        payload.started_at_ms,
+        payload.completed_at_ms,
+      );
+      if (fact) auditFacts.push(fact);
+    }
+
+    if (payload?.type !== "token_count") {
       continue;
     }
+
+    if (canRecordAudit)
+      auditFacts.push(
+        ...headroomAuditFacts(payload.rate_limits ?? payload.rateLimits, recordTime, auditHome),
+      );
 
     const info = payload.info;
 
@@ -492,6 +763,31 @@ async function parseRolloutFile(args: {
       continue;
     }
 
+    const contextWindow = numberOrUndefined(info.model_context_window ?? info.modelContextWindow);
+    if (
+      canRecordAudit &&
+      contextWindow &&
+      Number.isSafeInteger(contextWindow) &&
+      contextWindow > 0
+    ) {
+      const inputTokens = auditNonNegativeInteger(
+        explicitLast?.input_tokens ?? explicitLast?.inputTokens,
+      );
+      const base =
+        inputTokens === undefined
+          ? undefined
+          : threadAuditIdentity(
+              "context",
+              threadId,
+              recordTime,
+              recordTime,
+              breakdownSignature(total),
+              breakdownSignature(last),
+            );
+      if (base && inputTokens !== undefined)
+        auditFacts.push({ ...base, kind: "context", inputTokens, windowTokens: contextWindow });
+    }
+
     const eventDate = dateKey(timestamp, "UTC");
     const metadata = args.metadataByThreadId.get(threadId);
     const model = firstString(currentModel, metadata?.model, "unknown") ?? "unknown";
@@ -523,9 +819,10 @@ async function parseRolloutFile(args: {
       source: currentSource ?? metadata?.source,
       planType: firstString(payload.rate_limits?.plan_type, payload.rateLimits?.planType),
       breakdown: last,
-      modelContextWindow: numberOrUndefined(info.model_context_window ?? info.modelContextWindow),
+      modelContextWindow: contextWindow,
     };
     out.push(event);
+    if (activeTurn) activeTurn.outputTokens += last.outputTokens;
 
     if (!event.serviceTier) {
       const pending = pendingTierEvents.get(model) ?? [];
@@ -534,11 +831,45 @@ async function parseRolloutFile(args: {
     }
   }
 
-  return { events: out, capabilityEvents, parseErrors };
-}
+  const assistantMinutes = new Map<
+    string,
+    Extract<AuditFact, { kind: "assistant-message-coverage" }>
+  >();
+  for (const { minute, measured, model } of assistantItems.values()) {
+    const key = JSON.stringify([minute, model]);
+    const bucket = assistantMinutes.get(key);
+    if (bucket) {
+      bucket.recordedItems += 1;
+      if (measured) bucket.measuredItems += 1;
+    } else {
+      const base = threadAuditIdentity(
+        "assistant-message-coverage",
+        threadId,
+        minute,
+        minute,
+        ...(model ? [model] : []),
+      );
+      if (base)
+        assistantMinutes.set(key, {
+          ...base,
+          kind: "assistant-message-coverage",
+          recordedItems: 1,
+          measuredItems: measured ? 1 : 0,
+          ...(model ? { model } : {}),
+        });
+    }
+  }
+  for (const fact of assistantMinutes.values()) auditFacts.push(fact);
 
-function cyberAccessProgram(value: unknown): CyberAccessProgram {
-  return value === "daybreak_blue" || value === "daybreak_red" ? value : "standard";
+  return {
+    events: out,
+    timingSamples,
+    capabilityEvents,
+    auditFacts,
+    turnDimensions: true,
+    delegationEdges,
+    parseErrors,
+  };
 }
 
 async function* readJsonlLines(path: string): AsyncGenerator<string> {
@@ -603,24 +934,49 @@ function pruneCacheEntries(
   entries: Map<string, unknown>,
   homes: CodexHome[],
   livePaths: ReadonlySet<string>,
-): void {
-  const roots = homes.map((home) => `${resolve(home.path).toLowerCase()}${sep}`);
-  const normalizedLivePaths = new Set([...livePaths].map((path) => resolve(path).toLowerCase()));
+): boolean {
+  const roots = homes.map(({ path }) => homePathPrefix(path));
+  const normalizedLivePaths = new Set([...livePaths].map(normalizedLocalPath));
+  let pruned = false;
 
   for (const path of entries.keys()) {
-    const normalized = resolve(path).toLowerCase();
+    const normalized = normalizedLocalPath(path);
 
     if (roots.some((root) => normalized.startsWith(root)) && !normalizedLivePaths.has(normalized)) {
       entries.delete(path);
+      pruned = true;
     }
   }
+  return pruned;
 }
 
-function homeForRollout(homes: CodexHome[], rolloutPath: string): CodexHome {
-  const normalized = resolve(rolloutPath).toLowerCase();
-  const match = homes.find((home) => normalized.startsWith(resolve(home.path).toLowerCase()));
+function homeForRollout(
+  homes: CodexHome[],
+  rolloutPath: string,
+  sqliteHome?: CodexHome,
+): CodexHome {
+  const normalized = normalizedLocalPath(rolloutPath);
+  let match: CodexHome | undefined;
+  let matchingLength = 0;
+  for (const home of homes) {
+    const prefix = homePathPrefix(home.path);
+    if (prefix.length > matchingLength && normalized.startsWith(prefix)) {
+      match = home;
+      matchingLength = prefix.length;
+    }
+  }
 
-  return match ?? { path: dirname(rolloutPath), label: "external" };
+  return match ?? sqliteHome ?? { path: dirname(rolloutPath), label: "external" };
+}
+
+function normalizedLocalPath(path: string): string {
+  const resolved = resolve(path);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function homePathPrefix(path: string): string {
+  const directory = normalizedLocalPath(path);
+  return directory.endsWith(sep) ? directory : `${directory}${sep}`;
 }
 
 function threadIdFromFilename(file: string): string {
@@ -654,32 +1010,6 @@ function numberOrUndefined(value: unknown): number | undefined {
   }
 
   return undefined;
-}
-
-function isForkedSessionMeta(payload: Record<string, unknown>): boolean {
-  if (typeof payload.forked_from_id === "string") {
-    return true;
-  }
-
-  const source = payload.source;
-
-  if (!source || typeof source !== "object") {
-    return false;
-  }
-
-  const subagent = (source as Record<string, unknown>).subagent;
-
-  if (!subagent || typeof subagent !== "object") {
-    return false;
-  }
-
-  const spawn = (subagent as Record<string, unknown>).thread_spawn;
-
-  return Boolean(
-    spawn &&
-    typeof spawn === "object" &&
-    typeof (spawn as Record<string, unknown>).parent_thread_id === "string",
-  );
 }
 
 function timestampMs(value: unknown): number | undefined {

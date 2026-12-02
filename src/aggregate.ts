@@ -52,6 +52,9 @@ export function buildDataset(args: {
     accounts?: AccountProfileSnapshot[];
   };
   events: TokenEvent[];
+  timingSamples?: UsageDataset["local"]["timingSamples"];
+  auditFacts?: UsageDataset["local"]["auditFacts"];
+  delegationEdges?: UsageDataset["local"]["delegationEdges"];
   capabilityEvents?: CapabilityUsageEvent[];
   codexHomes: CodexHome[];
   sourceMode: SourceMode;
@@ -105,7 +108,10 @@ export function buildDataset(args: {
         : { ...event, model: eventModel, modelAttribution: "inferred" as const };
     effectiveEvents.push(effectiveEvent);
     const homeTotals = localTokensByHomeDate.get(event.date) ?? new Map<string, number>();
-    homeTotals.set(event.homePath, (homeTotals.get(event.homePath) ?? 0) + event.breakdown.totalTokens);
+    homeTotals.set(
+      event.homePath,
+      (homeTotals.get(event.homePath) ?? 0) + event.breakdown.totalTokens,
+    );
     localTokensByHomeDate.set(event.date, homeTotals);
     const day = getOrCreateDay(localByDate, event.date);
     const eventCostUsd = estimateBreakdownCost(
@@ -152,20 +158,34 @@ export function buildDataset(args: {
   }
 
   const dates = completeDateRange(backendByDate, localByDate, args.from, args.to);
-  const accountProfiles = args.profileResult.accounts?.filter((account) => account.dailyUsageBuckets !== undefined) ?? [];
+  const accountProfiles =
+    args.profileResult.accounts?.filter((account) => account.dailyUsageBuckets !== undefined) ?? [];
   const daily = dates.map((date) => {
     const base = getOrCreateDay(localByDate, date);
     const backendTokens = backendByDate.get(date);
     const localTotal = base.localTokens.totalTokens;
-    const coveredHomes = new Set(accountProfiles.filter((account) => account.dailyUsageBuckets?.some((bucket) => bucket.startDate === date)).flatMap((account) => account.sourceHomes ?? []));
+    const coveredHomes = new Set(
+      accountProfiles
+        .filter((account) => account.dailyUsageBuckets?.some((bucket) => bucket.startDate === date))
+        .flatMap((account) => account.sourceHomes ?? []),
+    );
     const homeTotals = localTokensByHomeDate.get(date);
-    const coveredLocalTokens = accountProfiles.length ? [...coveredHomes].reduce((sum, home) => sum + (homeTotals?.get(home) ?? 0), 0) : localTotal;
-    const totalTokens = backendTokens === undefined ? localTotal : backendTokens + localTotal - coveredLocalTokens;
-    const unattributedTokens = accountProfiles.length ? accountProfiles.reduce((sum, account) => {
-      const tokens = account.dailyUsageBuckets?.find((bucket) => bucket.startDate === date)?.tokens ?? 0;
-      const local = (account.sourceHomes ?? []).reduce((sum, home) => sum + (homeTotals?.get(home) ?? 0), 0);
-      return sum + Math.max(0, tokens - local);
-    }, 0) : Math.max(0, totalTokens - localTotal);
+    const coveredLocalTokens = accountProfiles.length
+      ? [...coveredHomes].reduce((sum, home) => sum + (homeTotals?.get(home) ?? 0), 0)
+      : localTotal;
+    const totalTokens =
+      backendTokens === undefined ? localTotal : backendTokens + localTotal - coveredLocalTokens;
+    const unattributedTokens = accountProfiles.length
+      ? accountProfiles.reduce((sum, account) => {
+          const tokens =
+            account.dailyUsageBuckets?.find((bucket) => bucket.startDate === date)?.tokens ?? 0;
+          const local = (account.sourceHomes ?? []).reduce(
+            (sum, home) => sum + (homeTotals?.get(home) ?? 0),
+            0,
+          );
+          return sum + Math.max(0, tokens - local);
+        }, 0)
+      : Math.max(0, totalTokens - localTotal);
     const knownLocalCostUsd = base.knownLocalCostUsd;
 
     const estimatedUnattributedCostUsd = estimateUnattributedCost(
@@ -192,9 +212,19 @@ export function buildDataset(args: {
 
   const weekly = buildWeekly(daily);
   const summary = buildSummary(daily, args.profileResult.profile);
-  if (accountProfiles.length && args.profileResult.profile?.summary.lifetimeTokens !== null && args.profileResult.profile?.summary.lifetimeTokens !== undefined) {
-    const coveredHomes = new Set(accountProfiles.filter((account) => account.summary.lifetimeTokens !== null).flatMap((account) => account.sourceHomes ?? []));
-    summary.lifetimeTokens += effectiveEvents.filter((event) => !coveredHomes.has(event.homePath)).reduce((sum, event) => sum + event.breakdown.totalTokens, 0);
+  if (
+    accountProfiles.length &&
+    args.profileResult.profile?.summary.lifetimeTokens !== null &&
+    args.profileResult.profile?.summary.lifetimeTokens !== undefined
+  ) {
+    const coveredHomes = new Set(
+      accountProfiles
+        .filter((account) => account.summary.lifetimeTokens !== null)
+        .flatMap((account) => account.sourceHomes ?? []),
+    );
+    summary.lifetimeTokens += effectiveEvents
+      .filter((event) => !coveredHomes.has(event.homePath))
+      .reduce((sum, event) => sum + event.breakdown.totalTokens, 0);
   }
   const modelUsage = buildLocalModelUsage(localModelUsage);
   const attribution = summarizeAttribution(effectiveEvents);
@@ -236,6 +266,9 @@ export function buildDataset(args: {
       parseErrors: [...args.localStats.parseErrors],
       modelUsage,
       events: effectiveEvents,
+      ...(args.timingSamples?.length ? { timingSamples: args.timingSamples } : {}),
+      ...(args.auditFacts?.length ? { auditFacts: args.auditFacts } : {}),
+      ...(args.delegationEdges?.length ? { delegationEdges: args.delegationEdges } : {}),
       distinctSessions,
       attribution,
       coverage,

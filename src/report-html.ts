@@ -10,9 +10,27 @@ import type {
 import { readFileSync } from "node:fs";
 
 import { paymentDateTotals } from "./payments";
+import { buildCombinedPlatformUsage } from "./platform-combined";
+import { platformSnapshots, platformSourceArtifactName } from "./platform-data";
+import {
+  auditHourFormatter,
+  auditHourOfWeek,
+  auditReportRuntimeSource,
+  turnTimingServiceTier,
+  type AuditTokenEvent,
+} from "./local-audit-report";
+import type { AuditFact } from "./local-audit";
+import { buildLocalToolActivity } from "./local-tool-activity";
+import { createModelCatalog, resolveModelAt, type ModelCatalog } from "./model-catalog";
 import { rangeForPreset, reportRuntimeSource } from "./report-runtime";
-import { REPORT_SECTIONS, type ReportSection } from "./sections";
+import { LOCAL_AUDIT_REPORT_SECTIONS, REPORT_SECTIONS, type ReportSection } from "./sections";
 import { extendedAnalyticsRuntimeSource } from "./report-extended";
+import { observationDates, observationRuntimeSource } from "./report-observations";
+import {
+  platformReportRuntimeSource,
+  platformViews,
+  summarizePlatformForReport,
+} from "./report-platform";
 import { compactNumber, escapeHtml, money, pluralize } from "./util";
 
 const CODEX_ICON_DATA_URI = `data:image/webp;base64,${readFileSync(
@@ -94,6 +112,7 @@ const MODEL_PROGRESS_COLORS: Record<string, ProgressColorPair> = {
   "gpt-4": { dark: "#a997ff", light: "#5d48b0" },
   "gpt-4-turbo": { dark: "#ff9f6e", light: "#a94718" },
   "gpt-image-2": { dark: "#c49aff", light: "#7446b8" },
+  "chatgpt-image-latest": { dark: "#e6b1ff", light: "#80499a" },
   "text-embedding-3-large": { dark: "#67d8ef", light: "#087c94" },
   "text-embedding-3-small": { dark: "#50d890", light: "#087a46" },
   "text-embedding-ada-002": { dark: "#d5e45c", light: "#687a00" },
@@ -153,6 +172,8 @@ export function buildReportModelRows(dataset: UsageDataset): ReportModelRow[] {
 export function renderReportHtml(
   dataset: UsageDataset,
   sections: readonly ReportSection[] = REPORT_SECTIONS,
+  combined = dataset.platform ? buildCombinedPlatformUsage(dataset) : undefined,
+  pricingCatalog?: ModelCatalog,
 ): string {
   const enabled = (section: ReportSection) => sections.includes(section);
   const breakdownEnabled = [
@@ -177,24 +198,159 @@ export function renderReportHtml(
     "input",
     "output",
   ].every((section) => enabled(section as ReportSection));
-  const attributionEnabled = ["feature", "models", "surfaces", "turn"].some((section) =>
-    enabled(section as ReportSection),
+  const attributionEnabled = ["feature", "history-model", "history-surface", "turn"].some(
+    (section) => enabled(section as ReportSection),
   );
   const limitsEnabled = ["limits-feature", "limits-model", "limits-surface", "limits-turn"].some(
     (section) => enabled(section as ReportSection),
   );
+  const planViews = [
+    ["limits-feature", "feature", "Allowance by feature"],
+    ["limits-model", "model", "Allowance by model"],
+    ["limits-surface", "surface", "Allowance by surface"],
+    ["limits-turn", "turn", "Allowance by turn start"],
+    ["headroom", "headroom", "Local plan headroom"],
+    ["context", "context", "Context pressure"],
+    ["credits", "credits", "Credit balances"],
+  ] as const;
+  const toolViews = [
+    ["tool-plugins", "pluginActivity", "plugins", "Plugins called"],
+    ["tool-skills", "skillActivity", "skills", "Skills used"],
+    ["tools-local", "localToolActivity", "local", "Local tool calls"],
+  ] as const;
+  const enabledTools = toolViews.filter(([section]) => enabled(section));
+  const enabledPlan = planViews.filter(([section]) => enabled(section));
+  const auditSections = LOCAL_AUDIT_REPORT_SECTIONS.filter(([section]) => enabled(section));
   const sectionsJson = JSON.stringify(sections).replaceAll("</", "<\\/");
-  const embedded: any = JSON.parse(JSON.stringify(dataset));
-  embedded.local.threads = [];
-  embedded.local.modelUsage = [];
-  embedded.local.events = enabled("cyber")
-    ? (embedded.local.events ?? []).map((event: any) => ({
-        date: event.date,
-        model: event.model,
-        cyberAccessProgram: event.cyberAccessProgram,
-        breakdown: { totalTokens: event.breakdown.totalTokens },
+  const embedded: any = {
+    ...dataset,
+    local: { ...dataset.local, coverage: { ...dataset.local.coverage } },
+  };
+  const additions = Object.values(combined?.contributions ?? {});
+  const includesPlatformUsage = additions.some(
+    (day) => day.breakdown.totalTokens !== 0 || day.billedCostUsd !== undefined,
+  );
+  const includesPlatformCost = additions.some((day) => day.billedCostUsd !== undefined);
+  if (combined) {
+    embedded.daily = combined.daily;
+    if (enabled("roi"))
+      embedded.roiDaily = dataset.daily.map(({ date, estimatedCostUsd }) => ({
+        date,
+        estimatedCostUsd,
+      }));
+    embedded.platformWithheld = combined.withheldDates;
+  }
+  const auditKinds = new Set(auditSections.map(([, kind]) => kind as string));
+  if (enabled("speed")) auditKinds.add("assistant-message-coverage");
+  if (enabled("context")) auditKinds.add("compaction");
+  if (enabled("tools-local")) auditKinds.add("turn");
+  const threadNumbers = new Map<string, string>();
+  const threadNumber = (id: string) => {
+    let number = threadNumbers.get(id);
+    if (!number) {
+      number = String(threadNumbers.size + 1);
+      threadNumbers.set(id, number);
+    }
+    return number;
+  };
+  const turnNumbers = new Map<string, string>();
+  const modelCatalog = enabled("turn-timing")
+    ? (pricingCatalog ?? createModelCatalog())
+    : undefined;
+  const modelAliases = new Map<string, string>();
+  const auditFactGroups = new Map<string, AuditFact[]>();
+  const observedAuditDates = new Set<string>();
+  for (const [index, fact] of (dataset.local.auditFacts ?? []).entries()) {
+    if (!auditKinds.has(fact.kind)) continue;
+    const copy = { ...fact, id: String(index) };
+    if (copy.threadId) copy.threadId = threadNumber(copy.threadId);
+    if ("turnId" in copy) {
+      const key = `${copy.threadId} ${copy.turnId}`;
+      if (!turnNumbers.has(key)) turnNumbers.set(key, String(turnNumbers.size + 1));
+      copy.turnId = turnNumbers.get(key)!;
+    }
+    if (modelCatalog && copy.kind === "turn" && copy.model) {
+      const key = `${copy.date} ${copy.model}`;
+      if (!modelAliases.has(key))
+        modelAliases.set(key, resolveModelAt(modelCatalog, copy.model, copy.date));
+      copy.model = modelAliases.get(key)!;
+    }
+    const group = auditFactGroups.get(copy.kind) ?? [];
+    group.push(copy);
+    auditFactGroups.set(copy.kind, group);
+    observedAuditDates.add(copy.date);
+  }
+  embedded.local.auditFacts = undefined;
+  const auditDataMarkup = [...auditFactGroups]
+    .map(
+      ([kind, facts]) =>
+        `<script id="audit-data-${kind}" type="application/json">${JSON.stringify(facts).replaceAll("</", "<\\/")}</script>`,
+    )
+    .join("\n  ");
+  embedded.local.delegationEdges = enabled("delegation")
+    ? (dataset.local.delegationEdges ?? []).map(({ parentThreadId, childThreadId }) => ({
+        parentThreadId: threadNumber(parentThreadId),
+        childThreadId: threadNumber(childThreadId),
       }))
     : [];
+  if (enabled("delegation") || enabled("activity")) {
+    const formatter = enabled("activity") ? auditHourFormatter(dataset.timezone) : undefined;
+    const grouped = new Map<string, AuditTokenEvent>();
+    for (const { timestamp, date, threadId, breakdown } of dataset.local.events ?? []) {
+      if (
+        !threadId ||
+        !Number.isFinite(breakdown.totalTokens) ||
+        breakdown.totalTokens < 0 ||
+        (!formatter && !breakdown.totalTokens)
+      )
+        continue;
+      const id = threadNumber(threadId);
+      const hourOfWeek = formatter ? auditHourOfWeek(timestamp, formatter) : undefined;
+      const key = `${date} ${id} ${hourOfWeek ?? ""}`;
+      const point = grouped.get(key) ?? {
+        date,
+        threadId: id,
+        hourOfWeek,
+        breakdown: { totalTokens: 0 },
+      };
+      point.breakdown.totalTokens += breakdown.totalTokens;
+      grouped.set(key, point);
+    }
+    embedded.auditEvents = [...grouped.values()];
+  }
+  const platformSources = enabled("platform") ? platformSnapshots(dataset) : [];
+  const reportPlatformSources = platformSources.map((source) =>
+    summarizePlatformForReport(source, pricingCatalog),
+  );
+  embedded.platform = reportPlatformSources[0];
+  embedded.platformSources =
+    reportPlatformSources.length > 1 ? reportPlatformSources.slice(1) : undefined;
+  if (embedded.local.timingSamples) {
+    embedded.local.timingSamples = enabled("speed")
+      ? embedded.local.timingSamples.map(({ id, ...sample }: { id: string }) => sample)
+      : undefined;
+  }
+  if (!enabled("credits")) embedded.externalCreditBalances = undefined;
+  embedded.local.threads = [];
+  embedded.local.modelUsage = [];
+  const cyberTotals = new Map<
+    string,
+    { date: string; model: string; cyberAccessProgram?: string; breakdown: { totalTokens: number } }
+  >();
+  if (enabled("cyber")) {
+    for (const { date, model, cyberAccessProgram, breakdown } of dataset.local.events ?? []) {
+      const key = JSON.stringify([date, model, cyberAccessProgram ?? "standard"]);
+      const row = cyberTotals.get(key) ?? {
+        date,
+        model,
+        cyberAccessProgram,
+        breakdown: { totalTokens: 0 },
+      };
+      row.breakdown.totalTokens += breakdown.totalTokens;
+      cyberTotals.set(key, row);
+    }
+  }
+  embedded.local.events = [...cyberTotals.values()];
   embedded.local.capabilityEvents = enabled("skills")
     ? embedded.local.capabilityEvents.map((event: any) => ({
         date: event.date,
@@ -210,8 +366,16 @@ export function renderReportHtml(
   embedded.sources = [];
   embedded.profile = undefined;
   embedded.authentication = undefined;
-  const pruneAnalytics = (analytics: any) => {
-    analytics.accounts?.forEach(pruneAnalytics);
+  const pruneAnalytics = (source: WhamAnalytics): WhamAnalytics => {
+    const analytics = {
+      ...source,
+      accounts: source.accounts?.map(pruneAnalytics),
+      usage: source.usage && { ...source.usage },
+    };
+    if (!enabled("credits")) {
+      analytics.creditBalances = undefined;
+      if (analytics.usage) analytics.usage.credits = undefined;
+    }
     analytics.tasks = undefined;
     if (!enabled("chats")) analytics.topChats = undefined;
     if (!attributionEnabled && !enabled("models") && !enabled("surfaces"))
@@ -224,12 +388,11 @@ export function renderReportHtml(
     )
       analytics.workspaceUsageCounts = undefined;
     if (!limitsEnabled) analytics.planLimitHistory = undefined;
-    if (!enabled("skills")) {
-      analytics.pluginUsage = undefined;
-      analytics.skillUsage = undefined;
-    }
+    if (!enabled("tool-plugins")) analytics.pluginUsage = undefined;
+    if (!enabled("tool-skills")) analytics.skillUsage = undefined;
+    return analytics;
   };
-  if (embedded.analytics) pruneAnalytics(embedded.analytics);
+  embedded.analytics = dataset.analytics && pruneAnalytics(dataset.analytics);
   const dataJson = JSON.stringify(embedded).replaceAll("</", "<\\/");
   const modelRowsNeeded = ["models", "thinking", "mode", "cyber"].some((section) =>
     enabled(section as ReportSection),
@@ -239,9 +402,23 @@ export function renderReportHtml(
   ).replaceAll("</", "<\\/");
   const paymentsByDate = paymentDateTotals(dataset.payments);
   const paymentsByDateJson = JSON.stringify(paymentsByDate).replaceAll("</", "<\\/");
-  const paymentEntryMonths = [...new Set(Object.keys(paymentsByDate).map((date) => date.slice(0, 7)))].sort();
-  const reportDates = dataset.daily.map((day) => day.date).sort();
-  const reportRange = rangeForPreset(reportDates, "30d", paymentEntryMonths);
+  const paymentEntryMonths = [
+    ...new Set(Object.keys(paymentsByDate).map((date) => date.slice(0, 7))),
+  ].sort();
+  const codexDates = dataset.daily.map((day) => day.date).sort();
+  const platformDates = platformSources
+    .flatMap((source) => source.coverage.flatMap(({ from, to }) => [from, to]))
+    .sort();
+  const reportDates = [
+    ...(combined?.daily.map(({ date }) => date) ?? codexDates),
+    ...platformDates,
+  ];
+  const observedDates = [...new Set(observationDates(embedded).concat([...observedAuditDates]))];
+  const reportRange = rangeForPreset(
+    reportDates.length ? reportDates : observedDates,
+    "30d",
+    paymentEntryMonths,
+  );
   const reportFrom = reportRange.from;
   const reportTo = reportRange.to;
   const pricingModels = dataset.pricing.models ?? Object.keys(MODEL_PROGRESS_COLORS);
@@ -257,6 +434,17 @@ export function renderReportHtml(
     "<\\/",
   );
   const theme = dataset.theme;
+  const platformViewOptions = reportPlatformSources.map((source) => [
+    ...platformViews(source),
+    { name: "platform-coverage", label: "Export coverage" },
+  ]);
+  const platformSourceControl =
+    platformSources.length > 1
+      ? `<label class="select-control"><select id="platformSource" aria-label="Platform credential source">${platformSources.map((source, index) => `<option value="${index}">${escapeHtml(source.credentialLabel ?? (source.scope ? `Source ${index + 1}` : "Imported exports"))}${index === 0 ? " · overview" : ""}</option>`).join("")}</select>${controlChevron()}</label>`
+      : "";
+  const platformSection = embedded.platform
+    ? `<section class="section"><div class="section-head"><div class="section-title"><h2>API Platform</h2><p class="section-copy">Organization Activity and Cost exports, all dates are UTC</p></div><div class="section-actions">${platformSourceControl}<label class="select-control"><select id="platformView" aria-label="API Platform view">${platformViewOptions[0].map(({ name, label }) => `<option value="${escapeHtml(name)}">${escapeHtml(label)}</option>`).join("")}</select>${controlChevron()}</label></div></div><div id="platformObservations"></div></section>`
+    : "";
 
   const html = `<!doctype html>
 <html lang="en">
@@ -328,7 +516,24 @@ export function renderReportHtml(
     .stat { background: var(--panel); padding: 16px; min-width: 0; }
     .stat strong { display: block; font-size: 22px; margin-bottom: 4px; white-space: nowrap; }
     .stat span { color: var(--muted); text-transform: lowercase; }
+    .stat-cost:focus-visible { outline: 2px solid var(--accent2); outline-offset: -2px; }
     .section { border: 1px solid var(--line); background: var(--panel); padding: 18px; margin-bottom: 18px; border-radius: 8px; overflow: auto; }
+    main[data-report-loading] .section:not(.notes), .section[data-chart-loading] { position: relative; overflow: hidden; }
+    main[data-report-loading] .section:not(.notes) > :not(.section-head), .section[data-chart-loading] > :not(.section-head) { display: none; }
+    main[data-report-loading] .section:not(.notes)::after, .section[data-chart-loading]::after {
+      content: ""; display: block; height: 128px; border-radius: 5px;
+      background: linear-gradient(var(--panel2), var(--panel2)) 0 6px / 36% 12px no-repeat,
+        linear-gradient(var(--panel2), var(--panel2)) 0 32px / 96% 18px no-repeat,
+        linear-gradient(var(--panel2), var(--panel2)) 0 62px / 75% 18px no-repeat,
+        linear-gradient(var(--panel2), var(--panel2)) 0 92px / 84% 18px no-repeat;
+    }
+    main[data-report-loading] .section:not(.notes)::before, .section[data-chart-loading]::before {
+      content: ""; position: absolute; inset: auto 18px 18px; height: 128px; pointer-events: none;
+      background: linear-gradient(90deg, transparent, var(--line), transparent) center / 45% 100% no-repeat;
+      animation: report-loading 1.6s ease-in-out infinite;
+    }
+    @keyframes report-loading { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+    @media (prefers-reduced-motion: reduce) { main[data-report-loading] .section:not(.notes)::before, .section[data-chart-loading]::before { display: none; } }
     .section-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; margin-bottom: 12px; }
     .section-title { display: grid; gap: 4px; min-width: 0; }
     .section-copy { color: var(--muted); font-size: 13px; }
@@ -384,12 +589,18 @@ export function renderReportHtml(
     svg.chart { display: block; width: 100%; min-width: 720px; height: 330px; }
     .grid { stroke: var(--line); }
     .axis { fill: var(--muted); font-size: 11px; }
-    .hit { fill: transparent; pointer-events: all; }
-    .trend-data > summary { width: fit-content; }
-    .trend-data table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
-    .trend-data th, .trend-data td { padding: 7px 12px; border-bottom: 1px solid var(--line); text-align: right; }
-    .trend-data th:first-child { text-align: left; }
-    .trend-data tbody th { font-weight: normal; }
+    .hit:not(.audit-heatmap-hit) { fill: transparent; pointer-events: all; }
+    .hit:not(.audit-heatmap-hit)[data-keyboard-active] { fill: var(--accent); fill-opacity: .12; }
+    svg[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .chart-screen-reader { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .observation-card + .observation-card { margin-top: 20px; }
+    .observation-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 6px; }
+    .observation-chart { overflow-x: auto; }
+    .observation-chart svg { display: block; width: 100%; min-width: 570px; height: auto; max-height: 310px; }
+    .observation-chart :is(#observation-platform-coverage, #observation-local-activity-heatmap) { max-height: none; }
+    .audit-view, .local-tool-summary { margin: 8px 0; }
+    .analytics-limit-grid[hidden], [data-tool-panel][hidden], [data-audit-delegation-panel][hidden] { display: none; }
+    .audit-heatmap-hit.hit[data-keyboard-active] { stroke: var(--text); stroke-width: 2; fill-opacity: 1; }
     .roi-stats { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 1px; margin-bottom: 14px; overflow: hidden; border: 1px solid var(--line); border-radius: 7px; background: var(--line); }
     .roi-stat { min-width: 0; padding: 12px; background: var(--bg); }
     .roi-stat strong { display: block; margin-bottom: 3px; font-size: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -437,7 +648,9 @@ export function renderReportHtml(
       color: var(--text);
       padding: 9px 10px;
       border-radius: 6px;
-      max-width: 360px;
+      width: max-content;
+      max-width: min(390px, calc(100vw - 24px));
+      overflow-wrap: anywhere;
       box-shadow: 0 10px 30px rgba(0,0,0,.35);
       display: none;
       white-space: pre-line;
@@ -505,7 +718,8 @@ export function renderReportHtml(
   </style>
 </head>
 <body>
-  <main>
+  <main id="report" data-report-loading aria-busy="true">
+    <p id="reportLoadingStatus" class="chart-screen-reader" role="status">Loading report charts</p>
     <header>
       <div class="report-title">
         <h1>Codex usage report</h1>
@@ -523,53 +737,68 @@ export function renderReportHtml(
         <label class="select-control"><select id="chartStyle" aria-label="Chart style"><option value="auto">Auto chart</option><option value="bar">Bar</option><option value="area">Line/area</option></select>${controlChevron()}</label>
         <label class="select-control"><select id="rangePreset" aria-label="Report date range"><option value="7d">7d</option><option value="30d" selected>30d</option><option value="90d">90d</option><option value="all">All time</option><option value="custom" hidden>Custom</option></select>${controlChevron()}</label>
         ${dateRangeControl(reportFrom, reportTo)}
-        ${dateEntryCoverage(reportDates, paymentEntryMonths)}
+        ${dateEntryCoverage(codexDates, paymentEntryMonths, platformDates)}
         <div class="toolbar-meta"><label class="toggle-control"><input id="rawCounts" type="checkbox">Exact counts</label>${githubLink()}</div>
       </div>
     </header>
 
     <section class="stats"${enabled("summary") ? "" : " hidden"}>
-      ${stat("lifetime tokens", dataset.summary.lifetimeTokens)}
-      ${stat("cached input tokens", dataset.summary.cachedInputTokens)}
+      ${
+        includesPlatformUsage && combined
+          ? stat(
+              "reported tokens",
+              combined.daily.reduce((sum, day) => sum + day.totalTokens, 0),
+            )
+          : stat("lifetime tokens", dataset.summary.lifetimeTokens)
+      }
+      ${stat("cached input tokens", dataset.summary.cachedInputTokens + additions.reduce((sum, day) => sum + day.breakdown.cachedInputTokens, 0))}
       ${stat("local enriched tokens", dataset.summary.localKnownTokens)}
-      ${stat("peak day", dataset.summary.peakDailyTokens)}
+      ${stat("peak day", combined?.daily.reduce((peak, day) => Math.max(peak, day.totalTokens), 0) ?? dataset.summary.peakDailyTokens)}
       ${stat("backend-only tokens", dataset.summary.unattributedTokens)}
-      ${stat("estimated API cost", dataset.summary.estimatedCostUsd, "money")}
+      ${
+        includesPlatformCost
+          ? costStat(
+              dataset.summary.estimatedCostUsd,
+              additions.reduce((sum, day) => sum + (day.billedCostUsd ?? 0), 0),
+            )
+          : stat("estimated API cost", dataset.summary.estimatedCostUsd, "money")
+      }
       ${stat("API-equivalent cache savings", dataset.summary.cacheSavingsUsd, "money")}
       ${stat("local sessions", dataset.local.distinctSessions)}
       ${stat("longest turn", dataset.summary.longestRunningTurnSec ?? 0, "duration")}
       ${stat("dashboard turns", dataset.analytics?.totals?.turns ?? 0)}
     </section>
 
-    <section class="section"${enabled("intensity") ? "" : " hidden"}>
+    <section class="section"${enabled("intensity") || enabled("activity") ? "" : " hidden"}>
       <div class="section-head">
         <div class="section-title">
           <h2>Daily intensity</h2>
-          <p class="section-copy">Hover a day to inspect total tokens, local attribution, backend-only estimate and cost</p>
+          <p id="activityConcentration" class="section-copy"></p>
         </div>
-        <div class="section-actions">${downloadMenu("heatmap")}</div>
+        <div class="section-actions">
+          ${enabled("activity") && enabled("intensity") ? `<label class="select-control"><select id="heatmapView" aria-label="Heatmap view"><option value="daily">Usage by date</option><option value="local">Local usage by weekday and hour</option></select>${controlChevron()}</label>` : ""}
+          ${enabled("intensity") ? `<span id="dailyIntensityDownload">${downloadMenu("heatmap")}</span>` : ""}
+          ${enabled("activity") ? '<span id="localIntensityDownload" hidden></span>' : ""}
+        </div>
       </div>
-      <div id="heatmap" class="heatmap" aria-label="Daily token intensity heatmap"></div>
-      <div class="legend">Less <span class="cell" data-level="0"></span><span class="cell" data-level="1"></span><span class="cell" data-level="2"></span><span class="cell" data-level="3"></span><span class="cell" data-level="4"></span><span class="cell" data-level="5"></span> More</div>
+      ${enabled("intensity") ? '<div id="dailyIntensity"><div id="heatmap" class="heatmap" aria-label="Daily token intensity heatmap"></div><div class="legend">Less <span class="cell" data-level="0"></span><span class="cell" data-level="1"></span><span class="cell" data-level="2"></span><span class="cell" data-level="3"></span><span class="cell" data-level="4"></span><span class="cell" data-level="5"></span> More</div></div>' : ""}
+      ${enabled("activity") ? '<div id="audit-activity" hidden></div>' : ""}
     </section>
 
     <section class="section"${enabled("trend") ? "" : " hidden"}>
       <div class="section-head">
         <div class="section-title">
           <h2>Usage trend</h2>
-          <p id="trendHint" class="section-copy">Hover a period or open the data table for its estimated cost per million tokens</p>
+          <p id="trendHint" class="section-copy">${includesPlatformUsage ? "Includes Codex and measured Platform usage, hover for source totals and cost per million tokens" : "Hover a period to inspect usage, estimated API cost and cost per million tokens"}</p>
+          ${combined?.withheldDates.length ? '<p id="platformOverlap" class="section-copy" hidden></p>' : ""}
         </div>
         <div class="section-actions">${downloadMenu("chart")}</div>
       </div>
-      <svg id="chart" class="chart" role="img" aria-label="Token usage and estimated API cost" aria-describedby="trendHint"></svg>
-      <details id="trendData" class="trend-data">
-        <summary>View trend data</summary>
-        <table aria-label="Token usage and estimated API cost by period">
-          <thead><tr><th scope="col">Date</th><th scope="col">Tokens</th><th scope="col">Estimated cost (USD)</th><th scope="col">Cost per 1M tokens</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </details>
+      <svg id="chart" class="chart" role="group" tabindex="0" aria-label="${includesPlatformCost ? "Token usage and combined cost" : "Token usage and estimated API cost"}" aria-describedby="trendHint chartKeyboardHint"></svg>
     </section>
+
+    ${enabled("speed") ? '<section class="section"><div class="section-head"><div class="section-title"><h2>Token speed</h2><p class="section-copy">Rates and sample counts from timed local Codex records, cumulative view shows the running duration-weighted rate</p></div></div><div id="speedObservations"></div></section>' : ""}
+
 
     <section class="section"${enabled("roi") ? "" : " hidden"}>
       <div class="section-head">
@@ -595,13 +824,17 @@ export function renderReportHtml(
       </div>
     </section>
 
-    ${attributionEnabled ? `<section class="section"><div class="section-head"><div class="section-title"><h2>Total usage history</h2><p class="section-copy">Daily attributed usage, grouped by the selected dimension, shares use each day's attribution total</p></div><div class="section-actions"><label class="select-control"><select id="attributionDimension" aria-label="Total usage grouping">${enabled("feature") ? '<option value="feature">By feature</option>' : ""}${enabled("models") ? '<option value="model">By model</option>' : ""}${enabled("surfaces") ? '<option value="surface">By surface</option>' : ""}${enabled("turn") ? '<option value="turn">By turn start</option>' : ""}</select>${controlChevron()}</label>${downloadMenu("analytics-attribution")}</div></div><div id="attributionHistory"></div></section>` : ""}
+    ${platformSection}
 
-    ${enabled("skills") ? `<section class="section"><div class="section-head"><div class="section-title"><h2>Tool activity</h2><p class="section-copy">Account plugin calls and skill uses by UTC day</p></div></div><div class="analytics-two-charts"><div><div class="analytics-subchart-head"><h3>Plugins called</h3>${downloadMenu("analytics-plugin")}</div><div id="pluginActivity"></div></div><div><div class="analytics-subchart-head"><h3>Skills used</h3>${downloadMenu("analytics-skill")}</div><div id="skillActivity"></div></div></div></section>` : ""}
+    ${attributionEnabled ? `<section class="section"><div class="section-head"><div class="section-title"><h2>Total usage history</h2><p class="section-copy">Daily attributed usage, grouped by the selected dimension, shares use each day's attribution total</p></div><div class="section-actions"><label class="select-control"><select id="attributionDimension" aria-label="Total usage grouping">${enabled("feature") ? '<option value="feature">By feature</option>' : ""}${enabled("history-model") ? '<option value="model">By model</option>' : ""}${enabled("history-surface") ? '<option value="surface">By surface</option>' : ""}${enabled("turn") ? '<option value="turn">By turn start</option>' : ""}</select>${controlChevron()}</label>${downloadMenu("analytics-attribution")}</div></div><div id="attributionHistory"></div></section>` : ""}
+
+    ${enabledTools.length ? `<section class="section"><div class="section-head"><div class="section-title"><h2>Tool activity</h2><p id="toolActivityHint" class="section-copy"></p></div><div class="section-actions"><label class="select-control"><select id="toolActivityView" aria-label="Tool activity view">${enabledTools.map(([, , key, label]) => `<option value="${key}">${label}</option>`).join("")}</select>${controlChevron()}</label>${enabledTools.map(([, , key, label]) => `<span data-tool-download="${key}"${key === enabledTools[0][2] ? "" : " hidden"}>${chartDownloadMenu(`analytics-${key === "local" ? "local-tool" : key === "plugins" ? "plugin" : "skill"}`, label)}</span>`).join("")}</div></div>${enabledTools.map(([, id, key]) => `<div data-tool-panel="${key}" ${key === enabledTools[0][2] ? "" : "hidden"}>${key === "local" ? '<p id="localToolSummary" class="section-copy local-tool-summary"></p>' : ""}<div id="${id}"></div></div>`).join("")}</section>` : ""}
 
     ${enabled("messages-model") || enabled("messages-surface") ? `<section class="section"><div class="section-head"><div class="section-title"><h2>Messages</h2><p class="section-copy">Daily turns reported by the account analytics API</p></div><div class="section-actions"><label class="select-control"><select id="messagesDimension" aria-label="Messages grouping">${enabled("messages-model") ? '<option value="model">By model</option>' : ""}${enabled("messages-surface") ? '<option value="surface">By surface</option>' : ""}</select>${controlChevron()}</label>${downloadMenu("analytics-messages")}</div></div><div id="messagesHistory"></div></section>` : ""}
 
-    ${limitsEnabled ? `<section class="section"><div class="section-head"><div class="section-title"><h2>Plan usage history</h2><p class="section-copy">Percent of the full plan allowance reported by the account API</p></div><label class="select-control"><select id="limitDimension" aria-label="Plan limit grouping">${enabled("limits-feature") ? '<option value="feature">By feature</option>' : ""}${enabled("limits-model") ? '<option value="model">By model</option>' : ""}${enabled("limits-surface") ? '<option value="surface">By surface</option>' : ""}${enabled("limits-turn") ? '<option value="turn">By turn start</option>' : ""}</select>${controlChevron()}</label></div><div class="analytics-limit-grid"><div id="fiveHourLimits"></div><div id="weeklyLimits"></div></div></section>` : ""}
+    ${enabled("delegation") ? `<section class="section"><div class="section-head"><div class="section-title"><h2>Delegation</h2><p class="section-copy">Root chats and their descendants, grouped from local session records</p></div><div class="section-actions"><label class="select-control"><select id="delegationView" aria-label="Delegation view"><option value="tokens">Tokens by root chat</option><option value="fan-out">Direct children per root chat</option></select>${controlChevron()}</label></div></div><div id="audit-delegation"></div></section>` : ""}
+
+    ${enabledPlan.length ? `<section class="section"><div class="section-head"><div class="section-title"><h2>Plan usage history</h2><p id="planViewHint" class="section-copy"></p></div><div class="section-actions"><label class="select-control"><select id="limitDimension" aria-label="Plan usage view">${enabledPlan.map(([, key, label]) => `<option value="${key}">${label}</option>`).join("")}</select>${controlChevron()}</label></div></div>${limitsEnabled ? '<div id="accountLimits" class="analytics-limit-grid"><div id="fiveHourLimits"></div><div id="weeklyLimits"></div></div>' : ""}${enabled("context") ? '<div id="audit-context" hidden></div>' : ""}${enabled("headroom") ? '<div id="audit-headroom" hidden></div>' : ""}${enabled("credits") ? '<div id="creditObservations" hidden></div>' : ""}</section>` : ""}
 
     ${enabled("chats") ? '<section class="section"><div class="section-head"><div class="section-title"><h2>Top chats</h2><p class="section-copy">Recent local chats ranked by account plan usage, chat titles may contain personal information</p></div></div><div id="topChats"></div></section>' : ""}
 
@@ -609,7 +842,7 @@ export function renderReportHtml(
       <div class="section-head">
         <div class="section-title">
           <h2>Usage breakdown</h2>
-          <p class="section-copy">Local model usage enriched with matching WHAM metrics and surface activity</p>
+          <p class="section-copy">${includesPlatformUsage ? "Codex and attributed Platform model usage, with matching WHAM and surface activity" : "Local model usage enriched with matching WHAM metrics and surface activity"}</p>
         </div>
         <div class="section-actions breakdown-actions">${breakdownExportEnabled ? downloadMenu("dashboard") : ""}</div>
       </div>
@@ -635,19 +868,40 @@ export function renderReportHtml(
       ${parseDiagnostics(dataset)}
     </section>
   </main>
-  <div id="tooltip" class="tooltip"></div>
+  <div id="tooltip" class="tooltip" role="tooltip"></div>
+  <p id="chartKeyboardHint" class="chart-screen-reader">Use the left and right arrow keys to inspect the chart's data points</p>
+  <div id="chartKeyboardStatus" class="chart-screen-reader" role="status"></div>
   <script id="usage-data" type="application/json">${dataJson}</script>
+  ${auditDataMarkup}
   <script id="model-rows" type="application/json">${modelRowsJson}</script>
   <script id="payments-by-date" type="application/json">${paymentsByDateJson}</script>
   <script>
     ${reportRuntimeSource()}
+    ${observationRuntimeSource()}
+    ${auditSections.length ? auditReportRuntimeSource() : breakdownEnabled ? turnTimingServiceTier.toString() : ""}
+    ${enabled("tools-local") ? buildLocalToolActivity.toString() : ""}
+    ${embedded.platform ? platformReportRuntimeSource() : ""}
+    ${platformSources.length > 1 ? platformSourceArtifactName.toString() : ""}
+    ${chartDownloadMenu.toString()}
+    function initializeReport() {
     const dataset = JSON.parse(document.getElementById('usage-data').textContent);
     const reportSections = new Set(${sectionsJson});
-    const reportModels = JSON.parse(document.getElementById('model-rows').textContent);
     const paymentsByDate = JSON.parse(document.getElementById('payments-by-date').textContent);
     const paymentDates = Object.keys(paymentsByDate);
-    const reportDates = dataset.daily.map(function (day) { return day.date; });
+    const platformSources = [dataset.platform, ...(dataset.platformSources || [])];
+    const reportDates = dataset.daily.map(function (day) { return day.date; }).concat(platformSources.flatMap((source) => (source?.coverage || []).flatMap(({ from, to }) => [from, to])));
+    const auditSections = ${JSON.stringify(auditSections.map(([, kind]) => kind))};
     const paymentEntryMonths = [...new Set(paymentDates.map(function (date) { return date.slice(0, 7); }))].sort();
+    const observedDates = ${JSON.stringify(observedDates).replaceAll("</", "<\\/")};
+    const loadedAuditFacts = new Map();
+    function auditFacts(kind) {
+      if (!loadedAuditFacts.has(kind)) {
+        const element = document.getElementById('audit-data-' + kind);
+        loadedAuditFacts.set(kind, element ? JSON.parse(element.textContent) : []);
+        element?.remove();
+      }
+      return loadedAuditFacts.get(kind);
+    }
     const modeEl = document.getElementById('mode');
     const chartStyleEl = document.getElementById('chartStyle');
     const rangePresetEl = document.getElementById('rangePreset');
@@ -659,9 +913,20 @@ export function renderReportHtml(
     const toPickerEl = document.getElementById('toPicker');
     const rawCountsEl = document.getElementById('rawCounts');
     const tooltip = document.getElementById('tooltip');
+    const chartKeyboardStatus = document.getElementById('chartKeyboardStatus');
     const heatmap = document.getElementById('heatmap');
     const chart = document.getElementById('chart');
-    const trendData = document.getElementById('trendData');
+    const observationExports = new Map();
+    const auditChartExports = new Map();
+    const planView = document.getElementById('limitDimension');
+    const heatmapView = document.getElementById('heatmapView');
+    const toolActivityView = document.getElementById('toolActivityView');
+    const platformView = document.getElementById('platformView');
+    const platformSource = document.getElementById('platformSource');
+    const platformViewsBySource = ${JSON.stringify(platformViewOptions).replaceAll("</", "<\\/")};
+    const delegationView = document.getElementById('delegationView');
+    let turnTiming;
+    let timingRange;
     const roiContent = document.getElementById('roiContent');
     const roiUnavailable = document.getElementById('roiUnavailable');
     const roiPartial = document.getElementById('roiPartial');
@@ -698,7 +963,7 @@ export function renderReportHtml(
       { dark: '#c49aff', light: '#7446b8' },
       { dark: '#ff9f6e', light: '#a94718' }
     ];
-    const renderExtendedAnalytics = (${extendedAnalyticsRuntimeSource()})(dataset, reportSections, function () { return { from: fromDateValue, to: toDateValue }; }, function () { return theme; });
+    const renderExtendedAnalytics = (${extendedAnalyticsRuntimeSource()})(dataset, reportSections, function () { return { from: fromDateValue, to: toDateValue }; }, function () { return theme; }, function () { return buildLocalToolActivity(auditFacts('tool').concat(auditFacts('turn')), fromDateValue, toDateValue); }, bindTip, workspaceSurfaceName);
 
     function progressColor(pair) {
       return themeColorScheme(theme.colors.bg) === 'light' ? pair.light : pair.dark;
@@ -856,6 +1121,14 @@ export function renderReportHtml(
     function money(value) {
       const amount = Number.isFinite(value) ? value : 0;
       const digits = Math.abs(amount) < 0.01 && amount !== 0 ? 4 : 2;
+      return formatUsd(amount, digits);
+    }
+
+    function billedMoney(value) {
+      return formatUsd(value, 2);
+    }
+
+    function formatUsd(amount, digits) {
       const locales = browserLocales();
 
       if (locales && typeof Intl !== 'undefined' && typeof Intl.NumberFormat === 'function') {
@@ -896,7 +1169,7 @@ export function renderReportHtml(
     function renderStats() {
       document.querySelectorAll('[data-stat-value]').forEach(function (el) {
         const value = Number(el.dataset.statValue);
-        el.textContent = el.dataset.statKind === 'money' ? money(value) : el.dataset.statKind === 'duration' ? duration(value) : compact(value);
+        el.textContent = el.dataset.statKind === 'billed' ? billedMoney(value) : el.dataset.statKind === 'money' ? money(value) : el.dataset.statKind === 'duration' ? duration(value) : compact(value);
       });
     }
 
@@ -1077,7 +1350,8 @@ export function renderReportHtml(
 
     function applyPreset(preset) {
       if (preset === 'custom') return;
-      const range = rangeForPreset(reportDates, preset, paymentEntryMonths);
+      const availableDates = preset === 'all' || !reportDates.length ? reportDates.concat(observedDates) : reportDates;
+      const range = rangeForPreset(availableDates, preset, paymentEntryMonths);
       clearDateErrors();
       fromDateValue = range.from;
       toDateValue = range.to;
@@ -1096,8 +1370,8 @@ export function renderReportHtml(
       picker.click();
     }
 
-    function filteredDaily() {
-      return dataset.daily.filter(function (day) { return (!fromDateValue || day.date >= fromDateValue) && (!toDateValue || day.date <= toDateValue); });
+    function filteredDaily(source = dataset.daily) {
+      return source.filter(function (day) { return (!fromDateValue || day.date >= fromDateValue) && (!toDateValue || day.date <= toDateValue); });
     }
 
     function values() {
@@ -1126,7 +1400,11 @@ export function renderReportHtml(
     }
 
     function tipFor(day) {
-      return day.date + '\\nTotal : ' + compact(day.displayValue) + ' tokens\\nLocal : ' + compact(day.localTokens.totalTokens) + '\\nBackend-only : ' + compact(day.unattributedTokens) + '\\nCost : ' + money(day.estimatedCostUsd);
+      const platform = day.platform?.breakdown.totalTokens;
+      const source = platform ? '\\nAPI Platform : ' + compact(platform) : '';
+      const billed = day.platform?.billedCostUsd;
+      const cost = billed === undefined ? '\\nCodex estimate : ' + money(day.estimatedCostUsd) : '\\nCombined cost : ' + billedMoney(day.estimatedCostUsd) + '\\nCodex estimate : ' + money(day.estimatedCostUsd - billed) + '\\nPlatform billed : ' + billedMoney(billed);
+      return day.date + '\\nTotal : ' + compact(day.displayValue) + ' tokens\\nLocal : ' + compact(day.localTokens.totalTokens) + '\\nBackend-only : ' + compact(day.unattributedTokens) + source + cost;
     }
 
     function renderHeatmap() {
@@ -1167,24 +1445,23 @@ export function renderReportHtml(
       return { line: 'M ' + points[0].x + ' ' + points[0].y + commands, commands: commands };
     }
 
-    function renderChart() {
-      const mode = modeEl.value;
-      const style = chartStyleEl.value === 'auto' ? (mode === 'daily' ? 'bar' : 'area') : chartStyleEl.value;
-      const trend = buildUsageTrend(filteredDaily(), mode);
-      chart.setAttribute('viewBox', '0 0 ' + USAGE_TREND_SIZE.width + ' ' + USAGE_TREND_SIZE.height);
-      chart.innerHTML = renderUsageTrend(trend, mode, style, theme, { tokens: compact, money: money, escape: escapeText }, true);
-      chart.querySelectorAll('.hit').forEach(bindTip);
-      if (trendData.open) renderTrendData(trend);
+    function selectedChartStyle() {
+      return chartStyleEl.value === 'auto' ? (modeEl.value === 'daily' ? 'bar' : 'area') : chartStyleEl.value;
     }
 
-    function renderTrendData(trend = buildUsageTrend(filteredDaily(), modeEl.value)) {
-      const dateHeading = trendData.querySelector('thead th');
-      dateHeading.textContent = modeEl.value === 'weekly' ? 'Week of' : 'Date';
-      const rows = trend.map(function (point) {
-        const rate = point.costPerMillion === null ? '—' : formatTrendCost(point.costPerMillion, money);
-        return '<tr><th scope="row">' + escapeText(point.label) + '</th><td>' + escapeText(exact(point.tokens, 0)) + '</td><td>' + escapeText(formatTrendCost(point.cost, money)) + '</td><td>' + escapeText(rate) + '</td></tr>';
-      });
-      trendData.querySelector('tbody').innerHTML = rows.join('') || '<tr><td colspan="4">No usage in this date range</td></tr>';
+    function renderChart() {
+      const mode = modeEl.value;
+      const style = selectedChartStyle();
+      const trend = buildUsageTrend(filteredDaily(), mode);
+      const overlap = document.getElementById('platformOverlap');
+      if (overlap) {
+        const count = dataset.platformWithheld.filter(analyticsDateMatches).length;
+        overlap.hidden = count === 0;
+        overlap.textContent = 'Possible Codex API-key overlap on ' + exact(count) + (count === 1 ? ' day' : ' days') + ', those Platform totals appear in the API Platform section';
+      }
+      chart.setAttribute('viewBox', '0 0 ' + USAGE_TREND_SIZE.width + ' ' + USAGE_TREND_SIZE.height);
+      chart.innerHTML = renderUsageTrend(trend, mode, style, theme, { tokens: compact, money: money, billedMoney: billedMoney, escape: escapeText }, true);
+      bindChartTips(chart);
     }
 
     function renderRoi() {
@@ -1209,7 +1486,7 @@ export function renderReportHtml(
 
       roiUnavailable.hidden = true;
       roiContent.hidden = false;
-      const metrics = buildRoiMetrics(filteredDaily(), paymentsByDate, fromDateValue, toDateValue);
+      const metrics = buildRoiMetrics(filteredDaily(dataset.roiDaily || dataset.daily), paymentsByDate, fromDateValue, toDateValue);
       roiPaid.textContent = money(metrics.amountPaid);
       roiValue.textContent = money(metrics.estimatedApiValue);
       roiCoverage.textContent = metrics.valueCoveragePercent == null ? 'N/A' : percent(metrics.valueCoveragePercent);
@@ -1493,8 +1770,48 @@ export function renderReportHtml(
       });
     }
 
-    function filteredReportModels() {
-      const analytics = filteredAnalytics();
+    function mergePlatformTokens(previous, next) {
+      const current = previous || { breakdown: emptyBreakdown(), cacheRateInputTokens: 0, cachedInputTokensForRate: 0, reasoningMetricOutputTokens: 0, reasoningOutputTokensForRate: 0 };
+      current.breakdown = addTokenBreakdown(current.breakdown, next.breakdown);
+      current.cacheRateInputTokens += next.cacheRateInputTokens;
+      current.cachedInputTokensForRate += next.cachedInputTokensForRate;
+      current.reasoningMetricOutputTokens += next.reasoningMetricOutputTokens;
+      current.reasoningOutputTokensForRate += next.reasoningOutputTokensForRate;
+      return current;
+    }
+
+    function mergePlatformTiers(previous, rows) {
+      const tiers = previous || new Map();
+      for (const tier of rows) {
+        const key = modeTier(tier.serviceTier);
+        tiers.set(key, mergePlatformTokens(tiers.get(key), tier));
+      }
+      return tiers;
+    }
+
+    function filteredPlatformBreakdown() {
+      const models = new Map();
+      let total, billed;
+      for (const day of filteredDaily()) {
+        const platform = day.platform;
+        if (!platform) continue;
+        if (platform.billedCostUsd !== undefined) billed = (billed ?? 0) + platform.billedCostUsd;
+        if (!platform.dimensions) continue;
+        const { dimensions } = platform;
+        total = mergePlatformTokens(total, platform);
+        total.tiers = mergePlatformTiers(total.tiers, dimensions.serviceTiers);
+        const rows = Object.entries(dimensions.models);
+        if (dimensions.unreportedModel) rows.push([undefined, dimensions.unreportedModel]);
+        for (const [model, contribution] of rows) {
+          const current = mergePlatformTokens(models.get(model), contribution);
+          current.tiers = mergePlatformTiers(current.tiers, contribution.serviceTiers);
+          models.set(model, current);
+        }
+      }
+      return { total, models, billed };
+    }
+
+    function filteredReportModels(analytics, platform) {
       const cloudRows = analytics && analytics.byModel ? analytics.byModel : [];
       const cloudByModel = new Map(cloudRows.map(function (row) { return [row.model, row]; }));
       const localRows = filteredLocalModels().map(function (usage) {
@@ -1505,15 +1822,33 @@ export function renderReportHtml(
       const cloudOnlyRows = cloudRows.filter(function (row) { return !localNames.has(row.model); }).map(function (row) {
         return Object.assign({}, row, { localTokens: 0, localBreakdown: emptyBreakdown(), localCostUsd: 0, reasoningEfforts: [], serviceTiers: [], source: 'cloud' });
       });
-      return localRows.concat(cloudOnlyRows);
+      const byModel = new Map(localRows.concat(cloudOnlyRows).map((row) => [row.model, row]));
+      for (const [model, contribution] of platform.models) {
+        if (!contribution.breakdown.totalTokens) continue;
+        const row = byModel.get(model) || { model: model || 'Unreported model', localTokens: 0, localBreakdown: emptyBreakdown(), localCostUsd: 0, reasoningEfforts: [], serviceTiers: [], source: 'platform', turns: 0, threads: 0, credits: 0 };
+        row.platform = contribution;
+        byModel.set(model, row);
+      }
+      return [...byModel.values()].sort((first, second) => modelTokens(second) - modelTokens(first));
+    }
+
+    function modelTokens(row) {
+      return row.localTokens + (row.platform?.breakdown.totalTokens || 0);
     }
 
     function renderAnalytics() {
       const analytics = dataset.analytics;
       const filtered = filteredAnalytics();
-      const models = filteredReportModels();
+      const platform = filteredPlatformBreakdown();
+      const models = filteredReportModels(filtered, platform);
       const capabilities = filteredCapabilityRows();
-      const surfaces = filtered && filtered.bySurface ? filtered.bySurface : [];
+      const surfaces = filteredSurfaceRows(filtered, platform);
+      const range = fromDateValue + '/' + toDateValue;
+      if (reportSections.has('turn-timing') && timingRange !== range) {
+        const turns = auditFacts('turn').filter((fact) => (!fromDateValue || fact.date >= fromDateValue) && (!toDateValue || fact.date <= toDateValue));
+        turnTiming = buildTurnTimingIndex(turns.map((turn) => ({ ...turn, serviceTier: modeTier(turn.serviceTier), cyberAccessProgram: turn.cyberAccessProgram || 'standard' })));
+        timingRange = range;
+      }
 
       if (models.length === 0 && capabilities.length === 0 && surfaces.length === 0 && filteredDaily().length === 0) {
         analyticsBreakdown.innerHTML = '<div class="model-section"><h3>Dashboard data unavailable</h3><p>' + escapeText(analytics && analytics.error ? analytics.error : 'No wham analytics response was available for this run') + '</p></div>';
@@ -1522,7 +1857,7 @@ export function renderReportHtml(
       }
 
       const showModelPanel = ['models', 'skills', 'thinking', 'mode', 'cyber', 'token', 'input', 'output'].some(function (section) { return reportSections.has(section); });
-      const modelHtml = showModelPanel ? modelPanel(models, filtered && filtered.byModelVariants ? filtered.byModelVariants : [], surfaces) : '';
+      const modelHtml = showModelPanel ? modelPanel(models, filtered && filtered.byModelVariants ? filtered.byModelVariants : [], surfaces, platform.total) : '';
       const surfaceHtml = !showModelPanel && reportSections.has('surfaces') ? surfacePanel(surfaces) : '';
       analyticsBreakdown.innerHTML = modelHtml + surfaceHtml;
       analyticsBreakdown.querySelectorAll('[data-tip]').forEach(bindTip);
@@ -1530,11 +1865,17 @@ export function renderReportHtml(
 
     function estimatedVariantRows(row, variants) {
       const totalCredits = variants.reduce(function (sum, variant) { return sum + variant.credits; }, 0);
-
-      return variants.map(function (variant) {
+      const byTier = new Map();
+      for (const variant of variants) {
+        const speed = modeTier(variant.speed);
+        const item = byTier.get(speed) || { speed, credits: 0 };
+        item.credits += variant.credits;
+        byTier.set(speed, item);
+      }
+      return [...byTier.values()].map(function (variant) {
         const share = totalCredits > 0 ? variant.credits / totalCredits : 0;
         return Object.assign({ }, variant, {
-          label: variant.speed + (variant.speed === 'fast' ? ' mode' : ''),
+          label: serviceTierLabel(variant.speed),
           totalTokens: row.localTokens && share ? row.localTokens * share : 0,
           costUsd: row.localCostUsd && share ? row.localCostUsd * share : 0,
           source: row.localTokens && share ? 'cloud-estimate' : 'cloud-only',
@@ -1544,9 +1885,14 @@ export function renderReportHtml(
       });
     }
 
+    function modeTier(value) {
+      const tier = turnTimingServiceTier(value);
+      return ['unknown', 'unreported', 'incentivized-tier', 'data-sharing-incentive-tier'].includes(tier) ? 'default' : tier;
+    }
+
     function serviceTierLabel(tier) {
       if (tier === 'default') {
-        return 'standard';
+        return 'Standard';
       }
 
       if (tier === 'priority') {
@@ -1556,43 +1902,102 @@ export function renderReportHtml(
       return String(tier || 'unknown').replace(/_/g, ' ');
     }
 
-    function serviceTierRows(row, variants) {
+    function localServiceTierRows(row, variants) {
+      let attributed;
       if (row.serviceTiers && row.serviceTiers.length) {
-        return row.serviceTiers.map(function (tier) {
-          const speed = tier.serviceTier === 'priority' ? 'fast' : tier.serviceTier === 'default' ? 'standard' : tier.serviceTier;
-          const cloudVariant = (variants || []).find(function (variant) { return variant.speed === speed; });
-          return {
-            label: serviceTierLabel(tier.serviceTier),
-            speed: tier.serviceTier,
+        const rows = new Map();
+        for (const tier of row.serviceTiers) {
+          const speed = modeTier(tier.serviceTier);
+          const cloudVariant = (variants || []).find((variant) => modeTier(variant.speed) === speed);
+          const item = rows.get(speed) || {
+            label: serviceTierLabel(speed), speed,
             credits: cloudVariant ? cloudVariant.credits : 0,
-            totalTokens: tier.breakdown.totalTokens,
-            breakdown: tier.breakdown,
-            costUsd: tier.costUsd,
-            inferredTokens: tier.inferredTokens || 0,
-            source: 'local'
+            totalTokens: 0, breakdown: emptyBreakdown(), costUsd: 0, inferredTokens: 0, source: 'local'
           };
-        }).sort(function (a, b) { return b.totalTokens - a.totalTokens; });
+          item.totalTokens += tier.breakdown.totalTokens;
+          item.breakdown = addTokenBreakdown(item.breakdown, tier.breakdown);
+          item.costUsd += tier.costUsd;
+          item.inferredTokens += tier.inferredTokens || 0;
+          if (speed === 'default' && turnTimingServiceTier(tier.serviceTier) !== 'default') item.assumedStandard = true;
+          rows.set(speed, item);
+        }
+        attributed = [...rows.values()];
+      } else {
+        attributed = estimatedVariantRows(row, variants || []).filter((variant) => variant.totalTokens > 0 || variant.credits > 0);
       }
-
-      return estimatedVariantRows(row, variants || []).filter(function (variant) { return variant.totalTokens > 0 || variant.credits > 0; }).sort(function (a, b) { return (b.totalTokens || b.credits) - (a.totalTokens || a.credits); });
+      const remaining = row.localTokens - attributed.reduce((sum, tier) => sum + tier.totalTokens, 0);
+      if (remaining > 0.000001) {
+        const counts = attributed.reduce((sum, tier) => addTokenBreakdown(sum, tier.breakdown || emptyBreakdown()), emptyBreakdown());
+        const breakdown = Object.fromEntries(Object.entries(row.localBreakdown).map(([field, count]) => [field, Math.max(0, count - counts[field])]));
+        const costUsd = row.localCostUsd - attributed.reduce((sum, tier) => sum + tier.costUsd, 0);
+        const standard = attributed.find((tier) => tier.speed === 'default');
+        if (standard) {
+          standard.totalTokens += remaining;
+          standard.breakdown = addTokenBreakdown(standard.breakdown || emptyBreakdown(), breakdown);
+          standard.costUsd += costUsd;
+          standard.assumedStandard = true;
+        } else attributed.push({ label: 'Standard', speed: 'default', credits: 0, totalTokens: remaining, breakdown, costUsd, assumedStandard: true, source: 'local' });
+      }
+      return attributed;
     }
 
-    function modelPanel(rows, variants, surfaces) {
+    function modeRowsWithPlatform(rows, platformTiers) {
+      for (const [speed, platform] of platformTiers || []) {
+        if (!platform.breakdown.totalTokens) continue;
+        const row = rows.find((item) => modeTier(item.speed) === speed);
+        if (row) row.platform = platform;
+        else rows.push({ label: serviceTierLabel(speed), speed, credits: 0, totalTokens: 0, costUsd: 0, platform });
+      }
+      const tokens = rows.some((row) => attributedTokens(row) > 0);
+      if (!rows.some((row) => modeTier(row.speed) !== 'default' && (tokens ? attributedTokens(row) : row.credits) > 0)) return [];
+      return rows.sort(function (a, b) { return (attributedTokens(b) || b.credits) - (attributedTokens(a) || a.credits); });
+    }
+
+    function serviceTierRows(row, variants) {
+      return modeRowsWithPlatform(localServiceTierRows(row, variants), row.platform?.tiers);
+    }
+
+    function attributedTokens(row) {
+      return row.totalTokens + (row.platform?.breakdown.totalTokens || 0);
+    }
+
+    function attributedValue(row) {
+      const tokens = attributedTokens(row);
+      if (!tokens) return compact(row.credits) + ' credits';
+      return compact(tokens) + ' tokens' + (row.platform ? ' · ' + compact(row.platform.breakdown.totalTokens) + ' Platform' : '') + (row.totalTokens ? ' · ' + money(row.costUsd) + (row.platform ? ' Codex estimate' : '') : '');
+    }
+
+    function effortRows(row) {
+      const local = (row.reasoningEfforts || []).map(function (effort) { return { ...effort, label: effort.effort, totalTokens: effort.breakdown.totalTokens }; });
+      if (!local.some((effort) => effort.totalTokens > 0 && !['unknown', 'unreported'].includes(effort.label.toLowerCase()))) return [];
+      if (row.platform) {
+        const unreported = local.find((effort) => ['unknown', 'unreported'].includes(effort.label.toLowerCase()));
+        if (unreported) Object.assign(unreported, { label: 'Unreported', platform: row.platform });
+        else local.push({ label: 'Unreported', totalTokens: 0, platform: row.platform });
+      }
+      return local.sort(function (a, b) { return attributedTokens(b) - attributedTokens(a); });
+    }
+
+    function modelPanel(rows, variants, surfaces, platform) {
       const variantsByModel = modelVariantsByName(variants || []);
       const cyberByModel = cyberProgramUsage();
-      const totalLocalTokens = Math.max(1, rows.reduce(function (sum, row) { return sum + row.localTokens; }, 0));
+      const totalModelTokens = Math.max(1, rows.reduce(function (sum, row) { return sum + modelTokens(row); }, 0));
       const modelRows = reportSections.has('models') ? rows.map(function (row, index) {
         const color = modelColor(row.model);
-        const meter = row.localTokens ? '<div class="meter" aria-label="'+escapeText(row.model)+' share of local tokens"><span style="width:'+meterWidth(row.localTokens, totalLocalTokens)+'; background:'+color+'"></span></div>' : '';
-        const details = modelDetails(row, variantsByModel.get(row.model) || [], cyberRows(cyberByModel.get(row.model)));
+        const total = modelTokens(row);
+        const meter = total ? '<div class="meter" aria-label="'+escapeText(row.model)+' share of attributed tokens"><span style="width:'+meterWidth(total, totalModelTokens)+'; background:'+color+'"></span></div>' : '';
+        const details = modelDetails(row, variantsByModel.get(row.model) || [], cyberRows(cyberByModel.get(row.model), row.platform, row.localTokens));
         return '<div class="model-group'+(index === rows.length - 1 ? ' last-model' : '')+'"><div class="row model-summary" data-tip="'+escapeText(modelTip(row))+'"><div class="row-label">'+escapeText(row.model)+'</div><div class="row-value">'+escapeText(modelValueText(row))+'</div>'+meter+'</div>'+details+'</div>';
       }).join('') : '';
-      const overall = overallPanels(rows, variantsByModel, cyberByModel);
+      const overall = overallPanels(rows, variantsByModel, cyberByModel, platform);
 
       return '<div class="rows model-panel">' + (reportSections.has('models') ? '<div class="model-section"><h3>Models</h3>' + (rows.length ? '' : '<p>No usage was recorded in this date range</p>') + '</div>' : '') + modelRows + overall + (reportSections.has('surfaces') ? surfacePanel(surfaces) : '') + (reportSections.has('skills') ? capabilitySection() : '') + '</div>';
     }
 
     function modelValueText(row) {
+      if (row.platform?.breakdown.totalTokens) {
+        return compact(modelTokens(row)) + ' tokens · ' + compact(row.platform.breakdown.totalTokens) + ' Platform' + (row.localTokens ? ' · ' + money(row.localCostUsd) + ' Codex estimate' : '');
+      }
       if (row.localTokens) {
         return compact(row.localTokens) + ' local tokens · ' + money(row.localCostUsd) + (row.source === 'local+cloud' && row.turns ? ' · ' + compact(row.turns) + ' cloud turns' : '');
       }
@@ -1601,17 +2006,41 @@ export function renderReportHtml(
     }
 
     function modelTip(row) {
-      const source = row.source === 'local+cloud' ? 'Local rollout usage + WHAM enrichment' : row.source === 'local' ? 'Local rollout usage' : 'WHAM cloud only';
-      let tip = row.model + '\\nSource : ' + source;
+      const source = row.source === 'local+cloud' ? 'Local rollout usage + WHAM enrichment' : row.source === 'local' ? 'Local rollout usage' : row.source === 'platform' ? 'API Platform' : 'WHAM cloud only';
+      let tip = row.model + '\\nSource : ' + source + (row.platform && row.source !== 'platform' ? ' + API Platform' : '');
+
+      if (row.platform && row.localTokens) tip += '\\nCombined total : ' + compact(modelTokens(row)) + ' tokens\\n\\nCodex usage';
 
       if (row.localTokens) {
         tip += breakdownTip(row.localBreakdown) + '\\nEstimated local cost : ' + money(row.localCostUsd);
       }
 
-      if (row.source !== 'local') {
+      if (row.source !== 'local' && row.source !== 'platform') {
         tip += '\\nDashboard turns : ' + compact(row.turns) + '\\nThreads : ' + compact(row.threads) + '\\nCredits : ' + exact(row.credits, 2);
       }
+      if (row.platform) tip += platformBreakdownTip(row.platform);
+      return tip + timingTip(modelTurnTiming(row)?.total);
+    }
 
+    function modelTurnTiming(row) {
+      return turnTiming?.byModel.get(row.model.toLowerCase());
+    }
+
+    function timingTip(timing) {
+      if (!timing) return '';
+      const { total, outcomes, firstToken, duration } = timing;
+      const counted = Object.entries(outcomes).filter(([outcome, count]) => outcome !== 'unknown' || count).map(([outcome, count]) => exact(count) + ' ' + outcome).join(', ');
+      return '\\n\\nLocal turns · ' + exact(total) + ' recorded\\n' + counted + '\\np50 / p90 (timed / recorded)\\nFirst token ' + auditTimingCell(firstToken, total) + ' · wall time ' + auditTimingCell(duration, total);
+    }
+
+    function platformBreakdownTip(platform) {
+      if (!platform) return '';
+      const { breakdown, cacheRateInputTokens: cacheInput, cachedInputTokensForRate: cacheHits, reasoningMetricOutputTokens: reasoningOutput, reasoningOutputTokensForRate: reasoningTokens } = platform;
+      let tip = '\\n\\nAPI Platform\\nTotal tokens : ' + compact(breakdown.totalTokens) + '\\nInput : ' + compact(breakdown.inputTokens) + '\\nOutput : ' + compact(breakdown.outputTokens);
+      if (cacheInput > 0) tip += '\\nCached input : ' + compact(cacheHits) + ' · ' + percent(cacheHits / cacheInput * 100) + ' hit rate on ' + compact(cacheInput) + ' measured input';
+      else if (breakdown.inputTokens) tip += '\\nCache status unavailable';
+      if (reasoningOutput > 0) tip += '\\nReasoning output : ' + compact(reasoningTokens) + ' · ' + percent(reasoningTokens / reasoningOutput * 100) + ' of ' + compact(reasoningOutput) + ' measured output';
+      else if (breakdown.outputTokens) tip += '\\nReasoning detail unavailable';
       return tip;
     }
 
@@ -1665,33 +2094,55 @@ export function renderReportHtml(
       return byModel;
     }
 
-    function cyberRows(programs) {
-      if (!programs || ![...programs].some(function (entry) { return entry[0] !== 'standard' && entry[1] > 0; })) return [];
+    function cyberRows(programs, platform, localTokens) {
+      const entries = [...(programs || [])];
+      if (!entries.some(function (entry) { return entry[0] !== 'standard' && entry[1] > 0; })) return [];
       const labels = { standard: 'Standard', daybreak_blue: 'Daybreak Blue', daybreak_red: 'Daybreak Red' };
-      return [...programs].map(function (entry) { return { key: entry[0], label: labels[entry[0]] || entry[0], totalTokens: entry[1] }; }).sort(function (a, b) { return b.totalTokens - a.totalTokens; });
+      const rows = entries.map(function ([key, totalTokens]) { return { key, label: labels[key] || key, totalTokens }; });
+      const unreported = Math.max(0, localTokens - entries.reduce((sum, [, tokens]) => sum + tokens, 0));
+      if (platform?.breakdown.totalTokens || unreported) {
+        const standard = rows.find((row) => row.key === 'standard');
+        if (standard) Object.assign(standard, { totalTokens: standard.totalTokens + unreported, platform });
+        else rows.push({ key: 'standard', label: labels.standard, totalTokens: unreported, platform });
+      }
+      return rows.sort(function (a, b) { return attributedTokens(b) - attributedTokens(a); });
     }
 
-    function cyberProgramSection(row, programs) {
+    function overallCyberUsage(rows, cyberByModel, platform) {
+      const totals = new Map();
+      for (const programs of cyberByModel.values()) {
+        for (const [program, tokens] of programs) totals.set(program, (totals.get(program) || 0) + tokens);
+      }
+      return cyberRows(totals, platform, rows.reduce((sum, row) => sum + row.localTokens, 0));
+    }
+
+    function cyberProgramSection(model, programs) {
       if (!programs.length) return '';
-      const total = programs.reduce(function (sum, program) { return sum + program.totalTokens; }, 0) || 1;
-      return '<div class="model-section"><h4>Cyber access program</h4><div class="subrows">' + programs.map(function (program) {
-        const share = program.totalTokens / total * 100;
-        const tip = row.model + ' / ' + program.label + '\\nSource : local rollout turn context\\nTokens : ' + compact(program.totalTokens) + '\\nShare : ' + percent(share);
-        return '<div class="subrow" data-tip="'+escapeText(tip)+'"><div>'+escapeText(program.label)+'</div><div>'+escapeText(compact(program.totalTokens) + ' tokens · ' + percent(share))+'</div><div class="meter"><span style="width:'+meterWidth(program.totalTokens, total)+'; background:'+cyberProgramColor(program.key)+'"></span></div></div>';
+      const total = programs.reduce(function (sum, program) { return sum + attributedTokens(program); }, 0) || 1;
+      const title = model ? 'Cyber access program' : 'Overall cyber access program';
+      const timings = model ? modelTurnTiming(model) : turnTiming?.overall;
+      return '<div class="model-section"><h4>' + title + '</h4><div class="subrows">' + programs.map(function (program) {
+        const tokens = attributedTokens(program);
+        const share = tokens / total * 100;
+        const source = program.platform ? 'Platform usage counts as Standard' : 'Local rollout turn context';
+        const tip = (model?.model || title) + ' / ' + program.label + '\\nSource : ' + source + '\\nTokens : ' + compact(tokens) + '\\nShare : ' + percent(share) + platformBreakdownTip(program.platform) + timingTip(timings?.byCyberProgram.get(program.key));
+        const value = compact(tokens) + ' tokens · ' + percent(share) + (program.platform ? ' · Platform' : '');
+        return breakdownRow(program.label, value, tip, tokens, total, cyberProgramColor(program.key), Boolean(model));
       }).join('') + '</div></div>';
     }
 
     function reasoningSection(row) {
-      const efforts = (row.reasoningEfforts || []).slice().sort(function (a, b) { return b.breakdown.totalTokens - a.breakdown.totalTokens; });
+      const efforts = effortRows(row);
 
       if (!efforts.length) {
         return '';
       }
 
       return '<div class="model-section"><h4>Thinking effort</h4><div class="subrows">' + efforts.map(function (effort) {
-        const tokens = effort.breakdown.totalTokens;
-        const tip = row.model + ' / ' + effort.effort + '\\nSource : local rollout turn context' + breakdownTip(effort.breakdown) + '\\nEstimated cost : ' + money(effort.costUsd);
-        return '<div class="subrow" data-tip="'+escapeText(tip)+'"><div>'+escapeText(effort.effort)+'</div><div>'+escapeText(compact(tokens) + ' tokens · ' + money(effort.costUsd))+'</div><div class="meter"><span style="width:'+meterWidth(tokens, row.localTokens)+'; background:'+reasoningColor(effort.effort)+'"></span></div></div>';
+        let source = effort.totalTokens ? 'Local rollout turn context' + breakdownTip(effort.breakdown) + '\\nCodex estimate : ' + money(effort.costUsd) : '';
+        if (effort.platform) source += (source ? '\\n' : '') + 'API Platform does not report thinking effort';
+        const tip = row.model + ' / ' + effort.label + '\\nSource : ' + source + platformBreakdownTip(effort.platform) + timingTip(modelTurnTiming(row)?.byEffort.get(effort.effort?.toLowerCase()));
+        return breakdownRow(effort.label, attributedValue(effort), tip, attributedTokens(effort), modelTokens(row), reasoningColor(effort.label), true);
       }).join('') + '</div></div>';
     }
 
@@ -1702,10 +2153,9 @@ export function renderReportHtml(
         return '';
       }
 
-      const denominator = row.localTokens || tiers.reduce(function (sum, tier) { return sum + tier.credits; }, 0) || 1;
+      const denominator = modelTokens(row) || tiers.reduce(function (sum, tier) { return sum + tier.credits; }, 0) || 1;
       return '<div class="model-section"><h4>Mode mix</h4><div class="subrows">' + tiers.map(function (tier) {
-        const value = tier.totalTokens || tier.credits;
-        const valueText = tier.totalTokens ? compact(tier.totalTokens) + ' tokens · ' + money(tier.costUsd) : compact(tier.credits) + ' credits';
+        const value = attributedTokens(tier) || (modelTokens(row) ? 0 : tier.credits);
         let tip = row.model + ' / ' + tier.label;
 
         if (tier.source === 'local') {
@@ -1715,14 +2165,20 @@ export function renderReportHtml(
           if (tier.inferredTokens) {
             tip += '\\nInferred tier tokens : ' + compact(tier.inferredTokens) + '\\nEarlier same-model events were backfilled from the first subsequently recorded tier';
           }
-        } else {
+        } else if (tier.source) {
           tip += '\\nSource : WHAM speed enrichment';
           if (tier.totalTokens) tip += '\\nEstimated tokens : ' + compact(tier.totalTokens) + '\\nEstimated cost : ' + money(tier.costUsd);
           tip += '\\nVariant credits : ' + exact(tier.credits, 2) + '\\n' + tier.estimateSource;
         }
-
-        return '<div class="subrow" data-tip="'+escapeText(tip)+'"><div>'+escapeText(tier.label)+'</div><div>'+escapeText(valueText)+'</div><div class="meter"><span style="width:'+meterWidth(value, denominator)+'; background:'+modeColor(tier.label)+'"></span></div></div>';
+        if (modeTier(tier.speed) === 'default' && (tier.platform || tier.assumedStandard)) tip += '\\nUsage with no reported mode and complimentary usage count as Standard';
+        tip += platformBreakdownTip(tier.platform);
+        if (tier.speed) tip += timingTip(modelTurnTiming(row)?.byServiceTier.get(modeTier(tier.speed)));
+        return breakdownRow(tier.label, attributedValue(tier), tip, value, denominator, modeColor(tier.label), true);
       }).join('') + '</div></div>';
+    }
+
+    function breakdownRow(label, value, tip, tokens, total, color, nested) {
+      return '<div class="' + (nested ? 'subrow' : 'row') + '" data-tip="' + escapeText(tip) + '"><div class="row-label">' + escapeText(label) + '</div><div class="row-value">' + escapeText(value) + '</div><div class="meter"><span style="width:' + meterWidth(tokens, total) + '; background:' + color + '"></span></div></div>';
     }
 
     function capabilitySection() {
@@ -1752,68 +2208,77 @@ export function renderReportHtml(
       return tip;
     }
 
-    function overallUsageRows(rows, variantsByModel) {
+    function overallUsageRows(rows, variantsByModel, platform) {
       const reasoning = new Map();
       const modes = new Map();
 
       rows.forEach(function (row) {
         (row.reasoningEfforts || []).forEach(function (effort) {
-          const item = reasoning.get(effort.effort) || { label: effort.effort, totalTokens: 0, costUsd: 0 };
+          const effortKey = effort.effort.toLowerCase();
+          const key = effortKey === 'unreported' ? 'unknown' : effortKey;
+          const item = reasoning.get(key) || { label: key === 'unknown' ? 'Unreported' : effort.effort, effortKey: key, totalTokens: 0, costUsd: 0 };
           item.totalTokens += effort.breakdown.totalTokens;
           item.costUsd += effort.costUsd;
-          reasoning.set(effort.effort, item);
+          reasoning.set(key, item);
         });
-        serviceTierRows(row, variantsByModel.get(row.model) || []).forEach(function (tier) {
+        localServiceTierRows(row, variantsByModel.get(row.model) || []).forEach(function (tier) {
           if (!tier.totalTokens) return;
-          const item = modes.get(tier.label) || { label: tier.label, totalTokens: 0, costUsd: 0, estimated: false };
+          const speed = modeTier(tier.speed);
+          const item = modes.get(speed) || { label: serviceTierLabel(speed), speed, totalTokens: 0, costUsd: 0, estimated: false, assumedStandard: false };
           item.totalTokens += tier.totalTokens;
           item.costUsd += tier.costUsd;
           item.estimated = item.estimated || tier.source !== 'local';
-          modes.set(tier.label, item);
+          item.assumedStandard = item.assumedStandard || tier.assumedStandard;
+          modes.set(speed, item);
         });
       });
 
-      const reasoningRows = [...reasoning.values()].sort(function (a, b) { return b.totalTokens - a.totalTokens; });
-      const modeRows = [...modes.values()].sort(function (a, b) { return b.totalTokens - a.totalTokens; });
+      if (platform?.breakdown.totalTokens) {
+        const unreported = reasoning.get('unknown');
+        if (unreported) unreported.platform = platform;
+        else reasoning.set('unknown', { label: 'Unreported', totalTokens: 0, platform });
+      }
+      const reasoningRows = [...reasoning.values()];
+      reasoningRows.sort(function (a, b) { return attributedTokens(b) - attributedTokens(a); });
+      const modeRows = modeRowsWithPlatform([...modes.values()], platform?.tiers);
 
       return { reasoningRows: reasoningRows, modeRows: modeRows };
     }
 
-    function overallPanels(rows, variantsByModel, cyberByModel) {
-      const overall = overallUsageRows(rows, variantsByModel);
+    function overallPanels(rows, variantsByModel, cyberByModel, platform) {
+      const overall = overallUsageRows(rows, variantsByModel, platform);
       const reasoningRows = overall.reasoningRows;
       const modeRows = overall.modeRows;
-      const cyberTotals = new Map();
-      rows.forEach(function (row) { (cyberByModel.get(row.model) || new Map()).forEach(function (tokens, program) { cyberTotals.set(program, (cyberTotals.get(program) || 0) + tokens); }); });
-      const overallCyberRows = cyberRows(cyberTotals);
+      const overallCyberRows = overallCyberUsage(rows, cyberByModel, platform);
       const composition = summarizeTokenComposition(filteredDaily());
+      const platformTokens = platform?.breakdown || emptyBreakdown();
+      const measuredInput = platform?.cacheRateInputTokens || 0;
+      const cachedInput = platform?.cachedInputTokensForRate || 0;
+      const measuredOutput = platform?.reasoningMetricOutputTokens || 0;
+      const reasoningOutput = platform?.reasoningOutputTokensForRate || 0;
+      const platformDetail = function (tokens) { return platform ? 'API Platform : ' + compact(tokens) : ''; };
       const tokenRows = [
-        { label: 'Input', tokens: composition.input, color: compositionColor('input') },
-        { label: 'Output', tokens: composition.output, color: compositionColor('output') },
-        { label: 'Unknown', tokens: composition.unknown, color: compositionColor('unknown'), detail: 'Backend-only : ' + compact(composition.backendOnly) + '\\nResidual local total : ' + compact(composition.localResidual) }
+        { label: 'Input', tokens: composition.input, color: compositionColor('input'), detail: platformDetail(platformTokens.inputTokens) },
+        { label: 'Output', tokens: composition.output, color: compositionColor('output'), detail: platformDetail(platformTokens.outputTokens) },
+        { label: 'Unknown', tokens: composition.unknown, color: compositionColor('unknown'), detail: ['Backend-only : ' + compact(composition.backendOnly), 'Residual local total : ' + compact(composition.localResidual), platformDetail(Math.max(0, platformTokens.totalTokens - platformTokens.inputTokens - platformTokens.outputTokens))].filter(Boolean).join('\\n') }
       ];
       const inputWarning = composition.cacheCounterExcess ? '\\nCounter mismatch : cached input exceeds input by ' + compact(composition.cacheCounterExcess) + ' tokens, the displayed cached segment is clamped' : '';
       const inputRows = [
-        { label: 'Cached input', tokens: composition.cachedInput, color: compositionColor('cached') },
-        { label: 'Uncached input', tokens: composition.uncachedInput, color: compositionColor('uncached') }
+        { label: 'Cached input', tokens: composition.cachedInput, color: compositionColor('cached'), detail: platformDetail(cachedInput) },
+        { label: 'Uncached input', tokens: composition.uncachedInput, color: compositionColor('uncached'), detail: platformDetail(Math.max(0, measuredInput - cachedInput)) },
+        { label: 'Cache status unavailable', tokens: composition.unclassifiedInput || 0, color: compositionColor('unknown'), detail: platformDetail(composition.unclassifiedInput || 0) }
       ];
       const outputWarning = composition.reasoningCounterExcess ? '\\nCounter mismatch : reasoning output exceeds output by ' + compact(composition.reasoningCounterExcess) + ' tokens, the displayed reasoning segment is clamped' : '';
       const outputRows = [
-        { label: 'Visible output', tokens: composition.visibleOutput, color: compositionColor('visible') },
-        { label: 'Reasoning output', tokens: composition.reasoningOutput, color: compositionColor('reasoning') }
+        { label: 'Visible output', tokens: composition.visibleOutput, color: compositionColor('visible'), detail: platformDetail(Math.max(0, measuredOutput - reasoningOutput)) },
+        { label: 'Reasoning output', tokens: composition.reasoningOutput, color: compositionColor('reasoning'), detail: platformDetail(reasoningOutput) },
+        { label: 'Output detail unavailable', tokens: composition.unclassifiedOutput || 0, color: compositionColor('unknown'), detail: platformDetail(composition.unclassifiedOutput || 0) }
       ];
 
-      return '<div class="overall-sections">' + (reportSections.has('thinking') ? overallSection('Overall thinking effort', reasoningRows, 'reasoning', 'Exact local totals across models') : '') + (reportSections.has('mode') ? overallSection('Overall mode mix', modeRows, 'mode', 'Local tiers, with WHAM estimates only for models without local tier evidence') : '') + (reportSections.has('cyber') ? overallCyberSection(overallCyberRows) : '') + (reportSections.has('token') ? compositionChart('Token composition', tokenRows, 'Exact local input/output plus undistributed backend-only and residual local totals') : '') + (reportSections.has('input') ? compositionChart('Input details', inputRows, 'Cached input is a subset of exact local input' + inputWarning) : '') + (reportSections.has('output') ? compositionChart('Output details', outputRows, 'Reasoning output is a subset of exact local output' + outputWarning) : '') + '</div>';
-    }
-
-    function overallCyberSection(rows) {
-      if (!rows.length) return '';
-      const total = rows.reduce(function (sum, row) { return sum + row.totalTokens; }, 0) || 1;
-      return '<div class="model-section"><h4>Overall cyber access program</h4>' + rows.map(function (row) {
-        const share = row.totalTokens / total * 100;
-        const tip = 'Overall cyber access program / ' + row.label + '\\nSource : local rollout turn context\\nTokens : ' + compact(row.totalTokens) + '\\nShare : ' + percent(share);
-        return '<div class="row" data-tip="'+escapeText(tip)+'"><div class="row-label">'+escapeText(row.label)+'</div><div class="row-value">'+escapeText(compact(row.totalTokens) + ' tokens · ' + percent(share))+'</div><div class="meter"><span style="width:'+meterWidth(row.totalTokens, total)+'; background:'+cyberProgramColor(row.key)+'"></span></div></div>';
-      }).join('') + '</div>';
+      const combined = composition.platformTokens !== undefined;
+      const cacheRate = composition.cacheRate === undefined && composition.input > 0 ? composition.cachedInput / composition.input * 100 : composition.cacheRate;
+      const cacheDetail = cacheRate == null ? '' : ' · ' + percent(cacheRate) + ' cache hit rate on measured input';
+      return '<div class="overall-sections">' + (reportSections.has('thinking') ? overallSection('Overall thinking effort', reasoningRows, 'reasoning', 'Local totals across models') : '') + (reportSections.has('mode') ? overallSection('Overall mode mix', modeRows, 'mode', 'Local tiers with WHAM estimates where local tier data is missing') : '') + (reportSections.has('cyber') ? cyberProgramSection(null, overallCyberRows) : '') + (reportSections.has('token') ? compositionChart('Token composition', tokenRows, combined ? 'Recorded Codex and Platform input/output plus unclassified tokens' : 'Exact local input/output plus undistributed backend-only and residual local totals') : '') + (reportSections.has('input') ? compositionChart('Input details', inputRows, (combined ? 'Cached input across Codex and Platform' : 'Cached input is a subset of exact local input') + cacheDetail + inputWarning) : '') + (reportSections.has('output') ? compositionChart('Output details', outputRows, (combined ? 'Reasoning output where reported by Codex and Platform' : 'Reasoning output is a subset of exact local output') + outputWarning) : '') + '</div>';
     }
 
     function overallSection(titleText, rows, colorKind, sourceText) {
@@ -1821,11 +2286,16 @@ export function renderReportHtml(
         return '';
       }
 
-      const total = rows.reduce(function (sum, row) { return sum + row.totalTokens; }, 0) || 1;
+      const total = rows.reduce(function (sum, row) { return sum + attributedTokens(row); }, 0) || 1;
       return '<div class="model-section"><h4>'+escapeText(titleText)+'</h4>' + rows.map(function (row) {
-        const color = colorKind === 'reasoning' ? reasoningColor(row.label) : modeColor(row.label);
-        const tip = titleText + ' / ' + row.label + '\\nSource : ' + sourceText + '\\nTokens : ' + compact(row.totalTokens) + '\\nEstimated cost : ' + money(row.costUsd) + (row.estimated ? '\\nContains WHAM-estimated mode allocation' : '');
-        return '<div class="row" data-tip="'+escapeText(tip)+'"><div class="row-label">'+escapeText(row.label)+'</div><div class="row-value">'+escapeText(compact(row.totalTokens) + ' tokens · ' + money(row.costUsd))+'</div><div class="meter"><span style="width:'+meterWidth(row.totalTokens, total)+'; background:'+color+'"></span></div></div>';
+        const reasoning = colorKind === 'reasoning';
+        const color = reasoning ? reasoningColor(row.label) : modeColor(row.label);
+        const source = row.totalTokens ? sourceText : 'API Platform' + (reasoning ? ' does not report thinking effort' : row.speed ? ' service tier' : ' service tier unavailable');
+        const local = row.totalTokens ? '\\nCodex tokens : ' + compact(row.totalTokens) + '\\nCodex estimate : ' + money(row.costUsd) : '';
+        const timing = reasoning ? turnTiming?.overall.byEffort.get(row.effortKey) : turnTiming?.overall.byServiceTier.get(row.speed);
+        const standard = !reasoning && row.speed === 'default' && (row.assumedStandard || row.platform) ? '\\nUsage with no reported mode and complimentary usage count as Standard' : '';
+        const tip = titleText + ' / ' + row.label + '\\nSource : ' + source + local + (row.estimated ? '\\nContains WHAM-estimated mode allocation' : '') + standard + platformBreakdownTip(row.platform) + timingTip(timing);
+        return breakdownRow(row.label, attributedValue(row), tip, attributedTokens(row), total, color, false);
       }).join('') + '</div>';
     }
 
@@ -1845,16 +2315,31 @@ export function renderReportHtml(
       return '<div class="model-section composition-section"><h4>'+escapeText(titleText)+'</h4><div class="composition-stack">'+segments+'</div><div class="composition-legend">'+legend+'</div></div>';
     }
 
-    function surfacePanel(rows) {
-      const mergedRows = mergeSurfaceRows(rows);
-      const totalSurfaceTokens = mergedRows.reduce(function (sum, row) { return sum + row.textTotalTokens; }, 0);
-      const maxSurfaceTurns = mergedRows.reduce(function (maximum, row) { return Math.max(maximum, row.turns); }, 0);
+    function filteredSurfaceRows(analytics, platform) {
+      const rows = mergeSurfaceRows(analytics?.bySurface || []);
+      const tokens = platform.total?.breakdown.totalTokens || 0;
+      if (tokens || platform.billed !== undefined) {
+        rows.push({ surface: 'API Platform', textTotalTokens: tokens, turns: 0, percent: 0, platform: true, usage: platform.total, billed: platform.billed });
+        rows.sort(function (a, b) { return (b.textTotalTokens || b.turns || b.credits || b.percent) - (a.textTotalTokens || a.turns || a.credits || a.percent); });
+      }
+      return rows;
+    }
 
-      return '<div class="model-section surface-section"><h3>Surfaces</h3><div class="rows">' + mergedRows.map(function (row) {
+    function surfacePanel(rows) {
+      const totalSurfaceTokens = rows.reduce(function (sum, row) { return sum + row.textTotalTokens; }, 0);
+      const codexSurfaceTokens = rows.reduce(function (sum, row) { return sum + (row.platform ? 0 : row.textTotalTokens); }, 0);
+      const maxSurfaceTurns = rows.reduce(function (maximum, row) { return Math.max(maximum, row.turns); }, 0);
+
+      return '<div class="model-section surface-section"><h3>Surfaces</h3><div class="rows">' + rows.map(function (row) {
         const color = surfaceColor(row.surface);
+        if (row.platform) {
+          const value = platformSurfaceValue(row);
+          const tip = (row.usage ? platformBreakdownTip(row.usage).trimStart() : 'API Platform\\nToken totals unavailable') + (row.billed !== undefined ? '\\nOrganization billed (USD) : ' + billedMoney(row.billed) : '');
+          return breakdownRow(row.surface, value, tip, row.textTotalTokens, totalSurfaceTokens, color, false);
+        }
         const primaryText = row.textTotalTokens ? compact(row.textTotalTokens) + ' tokens' : percent(row.percent);
         const turnsText = compact(row.turns) + ' turns';
-        const surfaceCost = totalSurfaceTokens ? dataset.summary.estimatedCostUsd * row.textTotalTokens / totalSurfaceTokens : 0;
+        const surfaceCost = codexSurfaceTokens ? dataset.summary.estimatedCostUsd * row.textTotalTokens / codexSurfaceTokens : 0;
         const mergedDetails = row.details.length > 1 ? '\\nMerged entries :\\n' + row.details.map(function (detail) { return detail.surface + ' : ' + (detail.textTotalTokens ? compact(detail.textTotalTokens) + ' tokens' : percent(detail.percent)) + ', ' + compact(detail.turns) + ' turns, ' + compact(detail.threads) + ' threads, ' + exact(detail.credits, 2) + ' credits'; }).join('\\n') : '';
         const tip = row.surface + '\\nTokens : ' + compact(row.textTotalTokens) + '\\nInput : ' + compact(row.inputTokens) + '\\nCached input : ' + compact(row.cachedInputTokens) + '\\nOutput : ' + compact(row.outputTokens) + '\\nTurns : ' + compact(row.turns) + '\\nThreads : ' + compact(row.threads) + '\\nCredits : ' + exact(row.credits, 2) + (row.textTotalTokens ? '\\nEstimated overall cost share : ' + money(surfaceCost) : '') + mergedDetails;
         const meterValue = row.textTotalTokens || row.percent || row.turns;
@@ -1864,29 +2349,253 @@ export function renderReportHtml(
       }).join('') + '</div></div>';
     }
 
+    function platformSurfaceValue(row) {
+      return [row.textTotalTokens ? compact(row.textTotalTokens) + ' tokens' : '', row.billed === undefined ? '' : billedMoney(row.billed) + ' billed'].filter(Boolean).join(' · ');
+    }
+
     function bindTip(el) {
       el.addEventListener('mousemove', showTip);
       el.addEventListener('mouseleave', hideTip);
     }
 
     function showTip(event) {
-      tooltip.textContent = event.currentTarget.dataset.tip;
+      positionTip(event.currentTarget.dataset.tip, event.clientX, event.clientY);
+    }
+
+    function positionTip(text, x, y) {
+      tooltip.textContent = text;
       tooltip.style.display = 'block';
-      tooltip.style.left = Math.max(12, Math.min(window.innerWidth - 380, event.clientX + 14)) + 'px';
-      tooltip.style.top = Math.max(12, Math.min(window.innerHeight - 220, event.clientY + 14)) + 'px';
+      const bounds = tooltip.getBoundingClientRect();
+      tooltip.style.left = Math.max(12, Math.min(window.innerWidth - bounds.width - 12, x + 14)) + 'px';
+      tooltip.style.top = Math.max(12, Math.min(window.innerHeight - bounds.height - 12, y + 14)) + 'px';
     }
 
     function hideTip() {
       tooltip.style.display = 'none';
     }
 
+    function bindChartTips(svg) {
+      const hits = [...svg.querySelectorAll('.hit')];
+      hits.forEach(bindTip);
+      svg.setAttribute('tabindex', hits.length ? '0' : '-1');
+      let index = 0;
+      function showPoint(nextIndex) {
+        hits[index]?.removeAttribute('data-keyboard-active');
+        index = Math.max(0, Math.min(hits.length - 1, nextIndex));
+        const hit = hits[index];
+        if (!hit) return;
+        hit.setAttribute('data-keyboard-active', '');
+        const bounds = hit.getBoundingClientRect();
+        positionTip(hit.dataset.tip, bounds.x + bounds.width / 2, bounds.y);
+        chartKeyboardStatus.textContent = hit.dataset.tip.replaceAll(String.fromCharCode(10), ', ');
+      }
+      svg.onfocus = function () { showPoint(index); };
+      svg.onblur = function () {
+        hits[index]?.removeAttribute('data-keyboard-active');
+        chartKeyboardStatus.textContent = '';
+        hideTip();
+      };
+      svg.onkeydown = function (event) {
+        const offsets = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: hits.length - 1 };
+        if (event.key === 'Escape') {
+          hits[index]?.removeAttribute('data-keyboard-active');
+          hideTip();
+        } else if (Object.hasOwn(offsets, event.key)) {
+          event.preventDefault();
+          showPoint(offsets[event.key]);
+        }
+      };
+    }
+
+    function formatObservation(value, unit) {
+      if (/^[A-Z]{3}$/.test(unit)) return exact(value, 6);
+      if ((unit === 'requests' || unit === 'tokens' || unit === 'compactions') && Math.abs(value) >= 1000 && !rawCountsEl.checked) return compact(value);
+      return exact(value, 2);
+    }
+
+    function observationMarkup(charts, empty) {
+      const style = selectedChartStyle();
+      for (const chart of charts) observationExports.set('observation-' + chart.name, { chart, style });
+      return renderObservationCards(charts, theme, empty, style, chartDownloadMenu, formatObservation);
+    }
+
+    function renderObservations(container, charts, empty) {
+      container.innerHTML = observationMarkup(charts, empty);
+      container.querySelectorAll('svg[tabindex]').forEach(bindChartTips);
+    }
+
+    function renderLocalAudits(kind) {
+      if (!auditSections.includes(kind)) return;
+      const localDownload = kind === 'activity' && document.getElementById('localIntensityDownload');
+      if (localDownload) {
+        localDownload.replaceChildren();
+        auditChartExports.delete('observation-local-activity-heatmap');
+      }
+      const local = { ...dataset.local, events: dataset.auditEvents, auditFacts: kind === 'context' ? auditFacts('context').concat(auditFacts('compaction')) : kind === 'headroom' ? auditFacts('headroom') : [] };
+      const content = renderLocalAuditSections({ timezone: dataset.timezone, local }, fromDateValue, toDateValue, theme, [kind], {
+        externalDelegationSelector: true,
+        downloadMenu: chartDownloadMenu,
+        registerExport: function (target, svg) { auditChartExports.set(target, svg); },
+        compactions: function (weeks) {
+          const total = weeks.reduce(function (sum, point) { return sum + point.count; }, 0);
+          const chart = {
+            name: 'local-compactions',
+            title: 'Weekly context compactions',
+            unit: 'compactions',
+            mode: 'weekly',
+            description: 'Recorded compactions by week, weeks start Monday in the report time zone',
+            points: weeks.map(function (point) { return { date: point.week, value: point.count, detail: 'Local rollout records' }; }),
+            summary: exact(total) + ' recorded',
+          };
+          return observationMarkup([chart], '');
+        },
+        heatmap: function (heatmapData, timezone) {
+          const target = 'observation-local-activity-heatmap';
+          auditChartExports.set(target, function () { return renderLocalActivityHeatmapSvg(heatmapData, timezone, theme); });
+          if (localDownload) localDownload.innerHTML = chartDownloadMenu(target, heatmapData.title);
+          return '<div class="observation-chart">' + renderLocalActivityHeatmapSvg(heatmapData, timezone, theme, true) + '</div>';
+        },
+      }, modeEl.value);
+      for (const [kind, markup] of Object.entries(content)) {
+        const container = document.getElementById('audit-' + kind);
+        if (!container) continue;
+        container.innerHTML = markup;
+        container.querySelectorAll('svg[tabindex]').forEach(bindChartTips);
+      }
+    }
+
+    function renderReportViews() {
+      if (delegationView) document.querySelectorAll('[data-audit-delegation-panel]').forEach((panel) => {
+        panel.hidden = panel.dataset.auditDelegationPanel !== delegationView.value;
+      });
+      function show(id, visible) {
+        const element = document.getElementById(id);
+        if (element) element.hidden = !visible;
+      }
+      if (toolActivityView) {
+        const tool = toolActivityView.value;
+        document.querySelectorAll('[data-tool-panel], [data-tool-download]').forEach((item) => { item.hidden = (item.dataset.toolPanel || item.dataset.toolDownload) !== tool; });
+        document.getElementById('toolActivityHint').textContent = tool === 'local' ? 'Hover recorded calls for outcomes and wait time by tool, dates use the report time zone' : 'Account activity by UTC day';
+      }
+      if (planView) {
+        const choice = planView.value;
+        const account = !['context', 'headroom', 'credits'].includes(choice);
+        show('accountLimits', account);
+        show('audit-context', choice === 'context');
+        show('audit-headroom', choice === 'headroom');
+        show('creditObservations', choice === 'credits');
+        document.getElementById('planViewHint').textContent = account ? 'Percent of the full plan allowance reported by the account API' : choice === 'credits' ? 'Latest observation per day or week by account or wallet, cumulative view shows daily readings' : '';
+      }
+      const activityHint = document.getElementById('activityConcentration');
+      if (activityHint) {
+        const local = (heatmapView?.value || (reportSections.has('intensity') ? 'daily' : 'local')) === 'local';
+        show('dailyIntensity', !local);
+        show('dailyIntensityDownload', !local);
+        show('audit-activity', local);
+        show('localIntensityDownload', local && auditChartExports.has('observation-local-activity-heatmap'));
+        const activity = {
+          daily: 'Recorded local tokens by weekday and hour in the report time zone',
+          weekly: 'Recorded local tokens by hour for each selected week, weeks start Monday',
+          cumulative: 'Running local tokens by hour from the first selected week',
+        };
+        activityHint.textContent = local ? activity[modeEl.value] : 'Hover a day to inspect total tokens, source breakdown and cost';
+      }
+    }
+
+    function renderPlatform() {
+      if (!platformView) return;
+      const source = platformSources[Number(platformSource?.value || 0)];
+      const container = document.getElementById('platformObservations');
+      if (platformView.value !== 'platform-coverage') {
+        const charts = platformSeries(source, fromDateValue, toDateValue, modeEl.value, platformView.value);
+        renderObservations(container, charts, 'No Platform values for these dates');
+        return;
+      }
+      const renderCoverage = (interactive) => renderPlatformCoverageSvg(source, fromDateValue, toDateValue, theme, interactive);
+      const svg = renderCoverage(true);
+      if (!svg) {
+        container.innerHTML = '<p class="section-copy">No Platform export coverage for these dates</p>';
+        return;
+      }
+      const target = 'observation-platform-coverage';
+      auditChartExports.set(target, () => renderCoverage(false));
+      container.innerHTML = '<article class="observation-card"><div class="observation-head"><div class="section-title"><h3>Organization export coverage</h3><p class="section-copy">Covered UTC days by capability, hover for source, activity and availability</p></div>' + chartDownloadMenu(target, 'Organization export coverage') + '</div><div class="observation-chart">' + svg + '</div></article>';
+      container.querySelectorAll('svg[tabindex]').forEach(bindChartTips);
+    }
+
+    const renderQueue = new Map();
+    let rendering = false;
+
+    function queueChart(id, draw) {
+      const card = document.getElementById(id)?.closest('.section');
+      if (!card) return;
+      card.setAttribute('data-chart-loading', '');
+      card.setAttribute('aria-busy', 'true');
+      renderQueue.set(card, draw);
+      hideTip();
+      if (!rendering) {
+        rendering = true;
+        afterReportPaint(renderNextChart);
+      }
+    }
+
+    function renderNextChart() {
+      const next = renderQueue.entries().next();
+      if (next.done) {
+        rendering = false;
+        reportRoot.setAttribute('aria-busy', 'false');
+        return;
+      }
+      const [card, draw] = next.value;
+      renderQueue.delete(card);
+      try {
+        draw();
+      } catch (error) {
+        reportError('Could not update ' + card.querySelector('h2').textContent, error);
+      } finally {
+        card.removeAttribute('data-chart-loading');
+        card.removeAttribute('aria-busy');
+      }
+      setTimeout(renderNextChart, 0);
+    }
+
+    function renderIntensityCard() {
+      const local = (heatmapView?.value || (reportSections.has('intensity') ? 'daily' : 'local')) === 'local';
+      if (local) renderLocalAudits('activity'); else renderHeatmap();
+      renderReportViews();
+    }
+
+    function renderPlanCard() {
+      if (planView.value === 'credits') {
+        renderObservations(document.getElementById('creditObservations'), creditSeries(dataset, fromDateValue, toDateValue, modeEl.value), 'No credit balance observations for these dates');
+      } else if (['context', 'headroom'].includes(planView.value)) {
+        renderLocalAudits(planView.value);
+      } else {
+        renderExtendedAnalytics.renderLimits();
+      }
+      renderReportViews();
+    }
+
+    const viewRenderers = [
+      ['attributionDimension', renderExtendedAnalytics.renderAttribution],
+      ['toolActivityView', function () { renderExtendedAnalytics.renderTools(toolActivityView.value); renderReportViews(); }],
+      ['messagesDimension', renderExtendedAnalytics.renderMessages],
+      ['delegationView', function () { renderLocalAudits('delegation'); renderReportViews(); }],
+      ['limitDimension', renderPlanCard],
+    ];
+
     function render() {
       renderStats();
-      if (reportSections.has('intensity')) renderHeatmap();
-      if (reportSections.has('trend')) renderChart();
-      if (reportSections.has('roi')) renderRoi();
-      if (analyticsBreakdown) renderAnalytics();
-      renderExtendedAnalytics();
+      queueChart('activityConcentration', renderIntensityCard);
+      queueChart('chart', renderChart);
+      queueChart('speedObservations', function () {
+        renderObservations(document.getElementById('speedObservations'), timingSeries(dataset.local.timingSamples || [], fromDateValue, toDateValue, modeEl.value, auditFacts('assistant-message-coverage')), 'No timed local records for these dates');
+      });
+      queueChart('roiChart', renderRoi);
+      queueChart('platformView', renderPlatform);
+      for (const [id, draw] of viewRenderers) queueChart(id, draw);
+      queueChart('topChats', renderExtendedAnalytics.renderChats);
+      queueChart('analyticsBreakdown', renderAnalytics);
     }
 
     function heatmapCss() {
@@ -1894,16 +2603,15 @@ export function renderReportHtml(
     }
 
     function serializedChartSvg() {
-      const clone = chart.cloneNode(true);
-      clone.querySelectorAll('.hit').forEach(function (el) { el.remove(); });
+      const mode = modeEl.value;
+      const clone = chart.cloneNode(false);
+      clone.innerHTML = renderUsageTrend(buildUsageTrend(filteredDaily(), mode), mode, selectedChartStyle(), theme, { tokens: compact, money: money, escape: escapeText });
       clone.removeAttribute('aria-describedby');
+      clone.removeAttribute('aria-label');
+      clone.removeAttribute('tabindex');
+      clone.setAttribute('role', 'img');
       clone.setAttribute('width', USAGE_TREND_SIZE.width);
       clone.setAttribute('height', USAGE_TREND_SIZE.height);
-      const background = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      background.setAttribute('width', '100%');
-      background.setAttribute('height', '100%');
-      background.setAttribute('fill', theme.colors.bg);
-      clone.querySelector('g').before(background);
 
       return '<?xml version="1.0" encoding="UTF-8"?>\\n' + new XMLSerializer().serializeToString(clone);
     }
@@ -1960,18 +2668,20 @@ export function renderReportHtml(
 
     function renderDashboardCanvas() {
       const analytics = filteredAnalytics() || { };
-      const models = filteredReportModels();
+      const platform = filteredPlatformBreakdown();
+      const models = filteredReportModels(analytics, platform);
       const capabilities = filteredCapabilityRows();
       const variants = analytics.byModelVariants || [];
-      const surfaces = mergeSurfaceRows(analytics.bySurface || []);
+      const surfaces = filteredSurfaceRows(analytics, platform);
       const variantsByModel = modelVariantsByName(variants);
-      const overall = overallUsageRows(models, variantsByModel);
+      const overall = overallUsageRows(models, variantsByModel, platform.total);
       const cyberByModel = cyberProgramUsage();
-      const cyberTotals = new Map();
-      models.forEach(function (row) { (cyberByModel.get(row.model) || new Map()).forEach(function (tokens, program) { cyberTotals.set(program, (cyberTotals.get(program) || 0) + tokens); }); });
-      const overallCyberRows = cyberRows(cyberTotals);
+      const overallCyberRows = overallCyberUsage(models, cyberByModel, platform.total);
       const composition = summarizeTokenComposition(filteredDaily());
-      const modelLineCount = models.reduce(function (sum, row) { const tiers = serviceTierRows(row, variantsByModel.get(row.model) || []); const programs = cyberRows(cyberByModel.get(row.model)); return sum + 1 + (row.reasoningEfforts || []).length + tiers.length + programs.length + ((row.reasoningEfforts || []).length ? 1 : 0) + (tiers.length ? 1 : 0) + (programs.length ? 1 : 0); }, 0) + capabilities.length + surfaces.length + overall.reasoningRows.length + overall.modeRows.length + overallCyberRows.length + 18;
+      const modelLineCount = models.reduce(function (sum, row) {
+        const groups = [effortRows(row), serviceTierRows(row, variantsByModel.get(row.model) || []), cyberRows(cyberByModel.get(row.model), row.platform, row.localTokens)];
+        return sum + 1 + groups.reduce((lines, group) => lines + (group.length ? group.length + 1 : 0), 0);
+      }, 0) + capabilities.length + surfaces.length + overall.reasoningRows.length + overall.modeRows.length + overallCyberRows.length + 18;
       const width = 1600;
       const margin = 28;
       const mainWidth = width - margin * 2;
@@ -2110,7 +2820,7 @@ export function renderReportHtml(
       let y = panelY + 34;
       title(modelX + 16, y, 'Models');
       y += 34;
-      const totalModelTokens = Math.max(1, models.reduce(function (sum, row) { return sum + row.localTokens; }, 0));
+      const totalModelTokens = Math.max(1, models.reduce(function (sum, row) { return sum + modelTokens(row); }, 0));
       models.forEach(function (row, modelIndex) {
         if (modelIndex > 0) {
           y += 8;
@@ -2118,17 +2828,17 @@ export function renderReportHtml(
           y += 22;
         }
         const color = modelColor(row.model);
-        const value = row.localTokens || row.turns || row.credits;
+        const value = modelTokens(row) || row.turns || row.credits;
         const valueText = modelValueText(row);
-        y += barRow(modelX + 16, y, mainWidth - 32, row.model, valueText, value, totalModelTokens, color, { noMeter: !row.localTokens });
-        const efforts = (row.reasoningEfforts || []).slice().sort(function (a, b) { return b.breakdown.totalTokens - a.breakdown.totalTokens; });
+        y += barRow(modelX + 16, y, mainWidth - 32, row.model, valueText, value, totalModelTokens, color, { noMeter: !modelTokens(row) });
+        const efforts = effortRows(row);
 
         if (efforts.length) {
           y -= 4;
           section(modelX + 34, y, 'Thinking effort');
           y += 22;
           efforts.forEach(function (effort) {
-            y += barRow(modelX + 16, y, mainWidth - 32, effort.effort, compact(effort.breakdown.totalTokens) + ' tokens · ' + money(effort.costUsd), effort.breakdown.totalTokens, row.localTokens, reasoningColor(effort.effort), { indent: 18, small: true, muted: true });
+            y += barRow(modelX + 16, y, mainWidth - 32, effort.label, attributedValue(effort), attributedTokens(effort), modelTokens(row), reasoningColor(effort.label), { indent: 18, small: true, muted: true });
           });
         }
 
@@ -2137,21 +2847,21 @@ export function renderReportHtml(
           y -= 4;
           section(modelX + 34, y, 'Mode mix');
           y += 22;
-          const denominator = row.localTokens || tiers.reduce(function (sum, tier) { return sum + tier.credits; }, 0) || 1;
+          const denominator = modelTokens(row) || tiers.reduce(function (sum, tier) { return sum + tier.credits; }, 0) || 1;
           tiers.forEach(function (tier) {
-            const tierValue = tier.totalTokens || tier.credits;
-            const tierText = tier.totalTokens ? compact(tier.totalTokens) + ' tokens · ' + money(tier.costUsd) : compact(tier.credits) + ' credits';
-            y += barRow(modelX + 16, y, mainWidth - 32, tier.label, tierText, tierValue, denominator, modeColor(tier.label), { indent: 18, small: true, muted: true });
+            const tierValue = attributedTokens(tier) || (modelTokens(row) ? 0 : tier.credits);
+            y += barRow(modelX + 16, y, mainWidth - 32, tier.label, attributedValue(tier), tierValue, denominator, modeColor(tier.label), { indent: 18, small: true, muted: true });
           });
         }
-        const programs = cyberRows(cyberByModel.get(row.model));
+        const programs = cyberRows(cyberByModel.get(row.model), row.platform, row.localTokens);
         if (programs.length) {
           y -= 4;
           section(modelX + 34, y, 'Cyber access program');
           y += 22;
-          const total = programs.reduce(function (sum, program) { return sum + program.totalTokens; }, 0) || 1;
+          const total = programs.reduce(function (sum, program) { return sum + attributedTokens(program); }, 0) || 1;
           programs.forEach(function (program) {
-            y += barRow(modelX + 16, y, mainWidth - 32, program.label, compact(program.totalTokens) + ' tokens · ' + percent(program.totalTokens / total * 100), program.totalTokens, total, cyberProgramColor(program.key), { indent: 18, small: true, muted: true });
+            const tokens = attributedTokens(program);
+            y += barRow(modelX + 16, y, mainWidth - 32, program.label, compact(tokens) + ' tokens · ' + percent(tokens / total * 100) + (program.platform ? ' · Platform' : ''), tokens, total, cyberProgramColor(program.key), { indent: 18, small: true, muted: true });
           });
         }
       });
@@ -2163,10 +2873,10 @@ export function renderReportHtml(
         y += 18;
         section(modelX + 16, y, titleText);
         y += 22;
-        const total = rows.reduce(function (sum, row) { return sum + row.totalTokens; }, 0) || 1;
+        const total = rows.reduce(function (sum, row) { return sum + attributedTokens(row); }, 0) || 1;
         rows.forEach(function (row) {
           const color = colorKind === 'reasoning' ? reasoningColor(row.label) : modeColor(row.label);
-          y += barRow(modelX + 16, y, mainWidth - 32, row.label, compact(row.totalTokens) + ' tokens · ' + money(row.costUsd), row.totalTokens, total, color, { small: true });
+          y += barRow(modelX + 16, y, mainWidth - 32, row.label, attributedValue(row), attributedTokens(row), total, color, { small: true });
         });
       }
 
@@ -2178,9 +2888,10 @@ export function renderReportHtml(
         y += 18;
         section(modelX + 16, y, 'Overall cyber access program');
         y += 22;
-        const total = overallCyberRows.reduce(function (sum, row) { return sum + row.totalTokens; }, 0) || 1;
+        const total = overallCyberRows.reduce(function (sum, row) { return sum + attributedTokens(row); }, 0) || 1;
         overallCyberRows.forEach(function (row) {
-          y += barRow(modelX + 16, y, mainWidth - 32, row.label, compact(row.totalTokens) + ' tokens · ' + percent(row.totalTokens / total * 100), row.totalTokens, total, cyberProgramColor(row.key), { small: true });
+          const tokens = attributedTokens(row);
+          y += barRow(modelX + 16, y, mainWidth - 32, row.label, compact(tokens) + ' tokens · ' + percent(tokens / total * 100) + (row.platform ? ' · Platform' : ''), tokens, total, cyberProgramColor(row.key), { small: true });
         });
       }
 
@@ -2229,11 +2940,13 @@ export function renderReportHtml(
       ]);
       drawCompositionStack('Input details', [
         { label: 'Cached input', tokens: composition.cachedInput, color: compositionColor('cached') },
-        { label: 'Uncached input', tokens: composition.uncachedInput, color: compositionColor('uncached') }
+        { label: 'Uncached input', tokens: composition.uncachedInput, color: compositionColor('uncached') },
+        { label: 'Cache status unavailable', tokens: composition.unclassifiedInput || 0, color: compositionColor('unknown') }
       ]);
       drawCompositionStack('Output details', [
         { label: 'Visible output', tokens: composition.visibleOutput, color: compositionColor('visible') },
-        { label: 'Reasoning output', tokens: composition.reasoningOutput, color: compositionColor('reasoning') }
+        { label: 'Reasoning output', tokens: composition.reasoningOutput, color: compositionColor('reasoning') },
+        { label: 'Output detail unavailable', tokens: composition.unclassifiedOutput || 0, color: compositionColor('unknown') }
       ]);
 
       if (surfaces.length) {
@@ -2244,7 +2957,7 @@ export function renderReportHtml(
         y += 22;
         const totalSurfaceTokens = surfaces.reduce(function (sum, row) { return sum + row.textTotalTokens; }, 0) || 1;
         surfaces.forEach(function (row) {
-          const valueText = (row.textTotalTokens ? compact(row.textTotalTokens) + ' tokens' : percent(row.percent)) + ' - ' + compact(row.turns) + ' turns';
+          const valueText = row.platform ? platformSurfaceValue(row) : (row.textTotalTokens ? compact(row.textTotalTokens) + ' tokens' : percent(row.percent)) + ' - ' + compact(row.turns) + ' turns';
           y += barRow(modelX + 16, y, mainWidth - 32, row.surface, valueText, row.textTotalTokens, totalSurfaceTokens, surfaceColor(row.surface), { noMeter: !row.textTotalTokens });
         });
       }
@@ -2282,7 +2995,21 @@ export function renderReportHtml(
     }
 
     async function download(target, kind) {
-      const analyticsTarget = ({ 'analytics-attribution': 'attributionHistory', 'analytics-plugin': 'pluginActivity', 'analytics-skill': 'skillActivity', 'analytics-messages': 'messagesHistory' })[target];
+      if (target.startsWith('observation-')) {
+        const current = observationExports.get(target);
+        const element = document.getElementById(target);
+        if (!element) return;
+        const base = target.slice('observation-'.length);
+        let name = base === 'local-activity-heatmap' && modeEl.value !== 'daily' ? base + '-' + modeEl.value : base;
+        if (platformSource && base.startsWith('platform-')) name = platformSourceArtifactName(base, Number(platformSource.value));
+        const auditExport = auditChartExports.get(target);
+        if (!current && !auditExport) return;
+        const svg = current ? renderObservationSvg(current.chart, theme, current.style, false, formatObservation) : auditExport();
+        if (kind === 'svg') saveBlob(new Blob([svg], {type:'image/svg+xml;charset=utf-8'}), name + '.svg');
+        else await saveSvgAsPng(svg, name + '.png');
+        return;
+      }
+      const analyticsTarget = ({ 'analytics-attribution': 'attributionHistory', 'analytics-plugin': 'pluginActivity', 'analytics-skill': 'skillActivity', 'analytics-local-tool': 'localToolActivity', 'analytics-messages': 'messagesHistory' })[target];
       if (analyticsTarget) {
         const exported = renderExtendedAnalytics.exportChartSvg(analyticsTarget);
         if (!exported) return;
@@ -2338,8 +3065,17 @@ export function renderReportHtml(
     }
 
     modeEl.addEventListener('change', render);
+    for (const [id, draw] of [['platformView', renderPlatform], ['heatmapView', renderIntensityCard], ...viewRenderers]) {
+      document.getElementById(id)?.addEventListener('change', function () { queueChart(id, draw); });
+    }
+    platformSource?.addEventListener('change', function () {
+      const previous = platformView.value;
+      const options = platformViewsBySource[Number(platformSource.value)];
+      platformView.replaceChildren(...options.map(({ name, label }) => new Option(label, name)));
+      if (options.some(({ name }) => name === previous)) platformView.value = previous;
+      queueChart('platformSource', renderPlatform);
+    });
     chartStyleEl.addEventListener('change', render);
-    trendData.addEventListener('toggle', function () { if (trendData.open) renderTrendData(); });
     rangePresetEl.addEventListener('change', function () { applyPreset(rangePresetEl.value); });
     fromDateButton.addEventListener('click', function () { openCalendar(fromPickerEl); });
     toDateButton.addEventListener('click', function () { openCalendar(toPickerEl); });
@@ -2376,20 +3112,63 @@ export function renderReportHtml(
         if (!themePicker.contains(document.activeElement)) closeThemePicker(false);
       }, 0);
     });
-    document.querySelectorAll('[data-download-target]').forEach(function (button) {
-      button.addEventListener('click', function () {
+    document.addEventListener('click', function (event) {
+      const button = event.target?.closest?.('[data-download-target]');
+      if (button) {
+        if (button.closest('[data-chart-loading]')) return;
         download(button.dataset.downloadTarget, button.dataset.downloadKind);
         const menu = button.closest('details');
         if (menu) menu.open = false;
-      });
-    });
-    document.addEventListener('click', function (event) {
+      }
       if (!themePicker.contains(event.target)) closeThemePicker(false);
       document.querySelectorAll('details.download-menu[open]').forEach(function (menu) {
         if (!menu.contains(event.target)) menu.open = false;
       });
     });
+    const costStat = document.getElementById('combinedCostStat');
+    if (costStat) {
+      costStat.dataset.tip = 'Combined cost · all report dates\\nCodex estimate : ' + money(Number(costStat.dataset.codexEstimate)) + '\\nPlatform billed : ' + billedMoney(Number(costStat.dataset.platformBilled));
+      bindTip(costStat);
+      costStat.addEventListener('focus', function () {
+        const bounds = costStat.getBoundingClientRect();
+        positionTip(costStat.dataset.tip, bounds.left + bounds.width / 2, bounds.bottom);
+      });
+      costStat.addEventListener('blur', hideTip);
+      costStat.addEventListener('keydown', function (event) { if (event.key === 'Escape') hideTip(); });
+    }
     render();
+    }
+    const reportRoot = document.getElementById('report');
+    function reportError(message, error) {
+      const status = document.getElementById('reportLoadingStatus');
+      status.textContent = message;
+      status.classList.remove('chart-screen-reader');
+      console.error(error);
+    }
+    function afterReportPaint(draw) {
+      let pending = true;
+      const start = function () {
+        if (!pending) return;
+        pending = false;
+        clearTimeout(timer);
+        draw();
+      };
+      const timer = setTimeout(start, 150);
+      requestAnimationFrame(function () { requestAnimationFrame(start); });
+    }
+    function startReport() {
+      const status = document.getElementById('reportLoadingStatus');
+      try {
+        initializeReport();
+        status.textContent = '';
+      } catch (error) {
+        reportError('Could not load report charts', error);
+      } finally {
+        reportRoot.removeAttribute('data-report-loading');
+        if (!reportRoot.querySelector('[data-chart-loading]')) reportRoot.setAttribute('aria-busy', 'false');
+      }
+    }
+    afterReportPaint(startReport);
   </script>
 </body>
 </html>`;
@@ -2434,7 +3213,11 @@ function dateRangeControl(from: string, to: string): string {
   return `<div class="date-range-control" role="group" aria-label="Selected date range"><button id="fromDateButton" class="date-boundary" type="button" aria-label="Choose start date"><span id="fromDateDisplay">${escapeHtml(displayFrom)}</span></button><span class="date-range-separator" aria-hidden="true">-</span><button id="toDateButton" class="date-boundary" type="button" aria-label="Choose end date"><span id="toDateDisplay">${escapeHtml(displayTo)}</span></button><input id="fromPicker" type="date" value="${escapeHtml(from)}" aria-label="Start date"><input id="toPicker" type="date" value="${escapeHtml(to)}" aria-label="End date"></div>`;
 }
 
-function dateEntryCoverage(reportDates: string[], paymentMonths: string[]): string {
+function dateEntryCoverage(
+  reportDates: string[],
+  paymentMonths: string[],
+  platformDates: string[],
+): string {
   const rows: string[] = [];
   if (reportDates.length > 0) {
     rows.push(
@@ -2444,6 +3227,11 @@ function dateEntryCoverage(reportDates: string[], paymentMonths: string[]): stri
   if (paymentMonths.length > 0) {
     rows.push(
       `Payment entries : ${escapeHtml(paymentMonths[0])} - ${escapeHtml(paymentMonths.at(-1)!)}`,
+    );
+  }
+  if (platformDates.length > 0) {
+    rows.push(
+      `API Platform coverage : ${displayIsoDay(platformDates[0])} - ${displayIsoDay(platformDates.at(-1)!)} UTC`,
     );
   }
   return rows.length > 0 ? `<div class="date-entry-coverage">${rows.join(" · ")}</div>` : "";
@@ -2503,6 +3291,11 @@ function stat(
         ? formatDuration(value)
         : compactNumber(value);
   return `<div class="stat"><strong data-stat-value="${value}" data-stat-kind="${kind}">${escapeHtml(display)}</strong><span>${escapeHtml(label)}</span></div>`;
+}
+
+function costStat(codex: number, platform: number): string {
+  const total = codex + platform;
+  return `<div class="stat stat-cost" id="combinedCostStat" tabindex="0" aria-describedby="tooltip" data-codex-estimate="${codex}" data-platform-billed="${platform}"><strong data-stat-value="${total}" data-stat-kind="billed">${escapeHtml(money(total))}</strong><span>Combined cost (USD)</span></div>`;
 }
 
 function formatDuration(value: number): string {
@@ -2598,7 +3391,11 @@ function downloadMenu(
     "analytics-skill": "skills used",
     "analytics-messages": "messages",
   };
-  const label = `Download ${labels[target]}`;
+  return chartDownloadMenu(target, labels[target]);
+}
+
+function chartDownloadMenu(target: string, title: string): string {
+  const label = `Download ${escapeHtml(title)}`;
   return `<details class="download-menu"><summary aria-label="${label}" title="${label}"><svg class="download-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"/></svg></summary><div class="download-panel"><button type="button" data-download-target="${target}" data-download-kind="svg">SVG</button><button type="button" data-download-target="${target}" data-download-kind="png">PNG</button></div></details>`;
 }
 

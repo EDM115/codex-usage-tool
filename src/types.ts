@@ -90,6 +90,16 @@ export type TokenEvent = {
   modelContextWindow?: number;
 };
 
+export type TimingSample = {
+  id: string;
+  kind: "assistant-message" | "turn";
+  observedAt: string;
+  date: string;
+  outputTokens: number;
+  durationMs: number;
+  timeToFirstTokenMs?: number;
+};
+
 export type CapabilityUsageEvent = {
   eventId: string;
   homePath: string;
@@ -150,6 +160,13 @@ export type WhamUsageResponse = {
     approxLocalMessages?: number[];
     approxCloudMessages?: number[];
   };
+};
+
+export type CreditBalanceObservation = { observedAt: string; balance: number };
+
+export type ExternalCreditBalance = CreditBalanceObservation & {
+  wallet: "api-platform" | "daybreak";
+  label: string;
 };
 
 export type WhamDailyBreakdownBucket = {
@@ -229,6 +246,7 @@ export type WhamAnalytics = {
   endpoints: Record<string, string>;
   error?: string;
   usage?: WhamUsageResponse;
+  creditBalances?: CreditBalanceObservation[];
   dailyTokenUsageBreakdown?: {
     units?: string;
     groupBy?: string;
@@ -298,6 +316,8 @@ export type PricingTier = "standard" | "priority" | "ultrafast" | "batch" | "fle
 export type PricingRates = {
   inputPerMillion: number;
   cachedInputPerMillion?: number;
+  imageInputPerMillion?: number;
+  cachedImageInputPerMillion?: number;
   cacheWritePerMillion?: number; // Default write rate, 30 minutes for models with explicit cache lifetimes
   cacheWrite12hPerMillion?: number;
   outputPerMillion: number;
@@ -429,7 +449,12 @@ export type UsageDataset = {
   codexHomes: CodexHome[];
   sources: UsageSource[];
   authentication?: {
-    homes: Array<{ homePath: string; homeLabel: string; mode: "chatgpt" | "api-key" | "unavailable"; accountId?: string }>;
+    homes: Array<{
+      homePath: string;
+      homeLabel: string;
+      mode: "chatgpt" | "api-key" | "unavailable";
+      accountId?: string;
+    }>;
     diagnostics: string[];
   };
   profile?: {
@@ -449,6 +474,9 @@ export type UsageDataset = {
     capabilityEvents: CapabilityUsageEvent[];
     threads: LocalThreadSummary[];
     events?: TokenEvent[];
+    timingSamples?: TimingSample[];
+    auditFacts?: import("./local-audit").AuditFact[];
+    delegationEdges?: import("./local-audit").DelegationEdge[];
     distinctSessions: number;
     attribution: {
       totalTokens: number;
@@ -490,6 +518,9 @@ export type UsageDataset = {
   themeChoice: ThemeChoice;
   availableThemes: UsageThemeOption[];
   analytics?: WhamAnalytics;
+  externalCreditBalances?: ExternalCreditBalance[];
+  platform?: import("./platform-data").PlatformAnalytics;
+  platformSources?: import("./platform-data").PlatformAnalytics[];
   payments: PaymentHistory;
   summary: {
     lifetimeTokens: number;
@@ -531,6 +562,9 @@ export type CliOptions = {
   silent: boolean;
   analyticsJson?: string;
   paymentsJson?: string;
+  creditBalancesJson?: string;
+  platformAnalytics?: boolean;
+  platformJsons: string[];
   theme?: ThemeChoice;
   sections: import("./sections").ReportSection[];
 };

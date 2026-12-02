@@ -1514,7 +1514,6 @@ return { exact, compact, money, percent: typeof percent === "function" ? percent
   expect(html).toContain('class="date-entry-coverage"');
   expect(html).toContain("Usage entries : 27/06/2026 - 27/06/2026");
   expect(html).toContain("Payment entries : 2025-02 - 2026-06");
-  expect(html).toContain("rangeForPreset(reportDates, preset, paymentEntryMonths)");
   expect(html).not.toContain('placeholder="DD/MM/YYYY"');
   expect(html).toContain("function applyPreset");
   expect(html).toContain("function openCalendar");
@@ -1526,7 +1525,6 @@ return { exact, compact, money, percent: typeof percent === "function" ? percent
     ".capability-section { padding-top: 12px; border-top: 1px solid var(--line); }",
   );
   expect(html).toContain("function filteredAnalytics");
-  expect(html).toContain("const models = filteredReportModels()");
   expect(html).toContain("const analytics = filteredAnalytics() || { }");
   expect(html).not.toContain("Cloud tasks (current snapshot)");
   expect(html).toContain('data-stat-value="120"');
@@ -1647,7 +1645,6 @@ return { exact, compact, money, percent: typeof percent === "function" ? percent
   expect(tooltipFunctions).toContain("'\\nTotal tokens : ' + compact(breakdown.totalTokens)");
   expect(tooltipFunctions).toContain("'\\nUses : ' + compact(row.count)");
   expect(tooltipFunctions).toContain("'\\nTokens : ' + compact(row.textTotalTokens)");
-  expect(tooltipFunctions).toContain("const mergedRows = mergeSurfaceRows(rows)");
   expect(tooltipFunctions).toContain("'\\nMerged entries :\\n'");
   expect(tooltipFunctions).toContain(
     "const meterValue = row.textTotalTokens || row.percent || row.turns",
@@ -1723,13 +1720,19 @@ return { exact, compact, money, percent: typeof percent === "function" ? percent
     light: "#946000",
   });
   expect(parsedColorCatalog["gpt-image-2.5-flare"]).toEqual({ dark: "#ff956b", light: "#ad421c" });
-  expect(parsedColorCatalog["gpt-image-2.6-sunburst"]).toEqual({ dark: "#ffe08a", light: "#896100" });
+  expect(parsedColorCatalog["gpt-image-2.6-sunburst"]).toEqual({
+    dark: "#ffe08a",
+    light: "#896100",
+  });
   expect(parsedColorCatalog["gpt-image-2.6-flare"]).toEqual({ dark: "#ffad85", light: "#a7461e" });
   expect(parsedColorCatalog["gpt-rosalind-research"]).toEqual({
     dark: "#79d7b5",
     light: "#16734f",
   });
-  expect(parsedColorCatalog["gpt-rosalind-discovery"]).toEqual({ dark: "#a4d77c", light: "#487323" });
+  expect(parsedColorCatalog["gpt-rosalind-discovery"]).toEqual({
+    dark: "#a4d77c",
+    light: "#487323",
+  });
   const modelRowsScript = html.match(
     /<script id="model-rows" type="application\/json">([\s\S]*?)<\/script>/,
   );

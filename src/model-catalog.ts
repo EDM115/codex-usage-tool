@@ -94,7 +94,11 @@ export const BUNDLED_MODEL_DEFINITIONS: ModelDefinition[] = [
   model("gpt-5.6-cyber", "2026-08-21", SOURCES.gpt56Cyber),
   model("gpt-5.5-cyber", "2026-07-30", SOURCES.pricing),
   // Exact API identifier documented by this date, which is not a confirmed release date
-  model("gpt-5.5-cyber-preview", "2026-11-05", "https://developers.openai.com/api/docs/deprecations"),
+  model(
+    "gpt-5.5-cyber-preview",
+    "2026-11-05",
+    "https://developers.openai.com/api/docs/deprecations",
+  ),
   model("gpt-5.4-cyber", "2026-07-30", SOURCES.pricing),
   model("gpt-5.5", "2026-04-23", SOURCES.gpt55, true),
   model("gpt-5.5-pro", "2026-04-23", SOURCES.gpt55),
@@ -159,6 +163,7 @@ export const BUNDLED_MODEL_DEFINITIONS: ModelDefinition[] = [
   model("gpt-image-1", "2025-04-23", SOURCES.changelog),
   model("gpt-image-1-mini", "2025-10-06", SOURCES.changelog),
   model("gpt-image-1.5", "2025-12-16", SOURCES.changelog),
+  model("chatgpt-image-latest", "2025-12-16", SOURCES.changelog),
   model("gpt-image-2.5-sunburst", "2026-09-08", SOURCES.changelog),
   model("gpt-image-2.5-flare", "2026-09-08", SOURCES.changelog),
   model("gpt-image-2.6-sunburst", "2026-11-04", SOURCES.changelog),
@@ -469,6 +474,8 @@ function validateRates(
   rates: {
     inputPerMillion: number;
     cachedInputPerMillion?: number;
+    imageInputPerMillion?: number;
+    cachedImageInputPerMillion?: number;
     cacheWritePerMillion?: number;
     cacheWrite12hPerMillion?: number;
     outputPerMillion: number;
@@ -478,6 +485,8 @@ function validateRates(
   for (const value of [
     rates.inputPerMillion,
     rates.cachedInputPerMillion,
+    rates.imageInputPerMillion,
+    rates.cachedImageInputPerMillion,
     rates.cacheWritePerMillion,
     rates.cacheWrite12hPerMillion,
     rates.outputPerMillion,

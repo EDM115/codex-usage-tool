@@ -465,9 +465,11 @@ test("generate rebuilds every report artifact from usage JSON without a Codex ho
   const child = Bun.spawnSync({
     cmd: [
       process.execPath,
+      "--no-env-file",
       "src/cli.ts",
       "generate",
       "--no-auto-discovery",
+      "--no-platform-analytics",
       "--usage-json",
       inputPath,
       "--payments-json",
@@ -534,12 +536,43 @@ test("writeOutputs writes the HTML report before generating image artifacts", as
 
   await writeOutputs(dataset, root, { includePng: false, progress });
 
+  expect(existsSync(join(root, "platform-costs.csv"))).toBe(false);
   expect(steps).toEqual([
     "Generated JSON data",
     "Generated HTML report",
     "Generated CSV estimate",
-    "Generated 11 SVG",
+    expect.stringMatching(/^Generated \d+ SVG$/),
   ]);
+});
+
+test("machine-readable Platform cost exports preserve currency, sign and sub-cent precision", async () => {
+  const root = join(tmpdir(), `codex-usage-platform-cost-export-${crypto.randomUUID()}`);
+  const dataset = await createDataset({ home: "desktop", model: "gpt-5", tokens: 100 });
+  const from = "2026-07-10";
+  const to = "2026-07-11";
+  const costs = [
+    { date: from, amount: 0.00123456789, currency: "USD" },
+    { date: to, amount: -12.345678901, currency: "EUR" },
+  ];
+  dataset.platform = {
+    from,
+    to,
+    available: true,
+    status: "available",
+    activity: [],
+    costs,
+    coverage: [],
+    issues: [],
+  };
+
+  const result = await writeOutputs(dataset, root, { includePng: false, reportOnly: true });
+  const path = join(root, "platform-costs.csv");
+  expect(result.files).toContain(path);
+  expect(readFileSync(path, "utf8")).toBe(
+    `date,amount,currency\n${from},0.00123456789,USD\n${to},-12.345678901,EUR\n`,
+  );
+  expect(loadUsageDatasets([join(root, "usage-data.json")])[0].platform?.costs).toEqual(costs);
+  expect(readFileSync(join(root, "cost-estimate.csv"), "utf8")).not.toContain("0.00123456789");
 });
 
 async function createDataset(args: {

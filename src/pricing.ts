@@ -32,19 +32,43 @@ export type PricingLoadResult = {
 
 const OPENAI_PRICING_URL = "https://developers.openai.com/api/docs/pricing.md";
 const MODELS_DEV_URL = "https://models.dev/api.json";
-const BUNDLED_PRICING_DATE = "2026-11-25";
+const BUNDLED_PRICING_DATE = "2026-12-02";
 const HISTORICAL_PRICING_SOURCE = "historical OpenAI pricing cache";
 // https://developers.openai.com/api/docs/pricing, published Pacific calendar date
 const ULTRAFAST_LIST_START = "2027-03-01";
 const BUNDLED_PRICE_CHANGE_DATES: Readonly<Record<string, string>> = {
+  "gpt-5.6-sol": "2026-12-02",
   "gpt-6-rosalind": "2026-11-17",
   "gpt-6-astra-law": "2026-11-17",
 };
-const LONG_CONTEXT_THRESHOLD = 272_000;
+
+const GPT_56_SOL_PROMOTIONAL_PRICING = `
+### Standard pricing data
+| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gpt-5.6-sol | $4.00 | $20.00 | $0.40 | $5.00 | $10.00 | $8.00 | $30.00 | $0.80 | $10.00 | $20.00 |
+### Batch pricing data
+| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gpt-5.6-sol | $2.00 | $10.00 | $0.20 | $2.50 | $5.00 | $4.00 | $15.00 | $0.40 | $5.00 | $10.00 |
+### Flex pricing data
+| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gpt-5.6-sol | $2.00 | $10.00 | $0.20 | $2.50 | $5.00 | $4.00 | $15.00 | $0.40 | $5.00 | $10.00 |
+### Fast pricing data
+| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gpt-5.6-sol | $8.00 | $40.00 | $0.80 | $10.00 | $20.00 | $16.00 | $60.00 | $1.60 | $20.00 | $40.00 |
+`;
+export const LONG_CONTEXT_THRESHOLD = 272_000;
 const ROSALIND_BILLING_START = "2026-10-05";
 // https://developers.openai.com/api/docs/changelog, October 20 cache lifetime announcement
 const CACHE_WRITE_12H_START = "2026-10-20";
 const BUNDLED_TIER_START_DATES: Record<string, Partial<Record<PricingTier, string>>> = {
+  // OpenAI API changelog, February 10 GPT Image Batch API launch
+  "gpt-image-1.5": { batch: "2026-02-10" },
+  "gpt-image-1-mini": { batch: "2026-02-10" },
+  "chatgpt-image-latest": { batch: "2026-02-10" },
   "gpt-6-astra": { ultrafast: "2026-09-29" },
   "gpt-6.1-sol": { ultrafast: "2026-10-08" },
   "gpt-image-2.5-sunburst": { batch: "2026-09-29" },
@@ -132,6 +156,27 @@ const RETIRED_OPENAI_PRICING_MARKDOWN = {
 | Model | Input | Output | Cached input |
 | --- | --- | --- | --- |
 | gpt-5.5-cyber | $12.50 | $75.00 | $1.25 |
+`,
+  // December 1, 2026 shutdown, https://developers.openai.com/api/docs/deprecations
+  "2026-11-25": `
+### Standard pricing data
+| Model | Modality | Input | Output | Cached input |
+| --- | --- | --- | --- | --- |
+| gpt-image-1.5 | Image | $8.00 | $32.00 | $2.00 |
+| gpt-image-1.5 | Text | $5.00 | $10.00 | $1.25 |
+| gpt-image-1-mini | Image | $2.50 | $8.00 | $0.25 |
+| gpt-image-1-mini | Text | $2.00 | - | $0.20 |
+| chatgpt-image-latest | Image | $8.00 | $32.00 | $2.00 |
+| chatgpt-image-latest | Text | $5.00 | $10.00 | $1.25 |
+### Batch pricing data
+| Model | Modality | Input | Output | Cached input |
+| --- | --- | --- | --- | --- |
+| gpt-image-1.5 | Image | $4.00 | $16.00 | $1.00 |
+| gpt-image-1.5 | Text | $2.50 | $5.00 | $0.63 |
+| gpt-image-1-mini | Image | $1.25 | $4.00 | $0.13 |
+| gpt-image-1-mini | Text | $1.00 | - | $0.10 |
+| chatgpt-image-latest | Image | $4.00 | $16.00 | $1.00 |
+| chatgpt-image-latest | Text | $2.50 | $5.00 | $0.63 |
 `,
 };
 
@@ -602,7 +647,11 @@ export async function loadPricing(options: {
     );
     mergePricingTables(
       table,
-      pricingTableFromOpenAiMarkdown(OPENAI_PRICING_MARKDOWN_CACHE, "bundled OpenAI pricing cache", ultrafastPricing),
+      pricingTableFromOpenAiMarkdown(
+        OPENAI_PRICING_MARKDOWN_CACHE,
+        "bundled OpenAI pricing cache",
+        ultrafastPricing,
+      ),
     );
   }
 
@@ -795,11 +844,19 @@ function pricingTableFromOpenAiMarkdown(
       .split(/^[\t ]*#{1,6}\s/m, 1)[0];
     const lines = sectionBody.split(/\r?\n/);
     for (let headerIndex = 0; headerIndex < lines.length; headerIndex += 1) {
-      if (!lines[headerIndex].trimStart().startsWith("|") || !/^\s*\|[\s:|\-]+\|\s*$/.test(lines[headerIndex + 1] ?? "")) continue;
+      if (
+        !lines[headerIndex].trimStart().startsWith("|") ||
+        !/^\s*\|[\s:|\-]+\|\s*$/.test(lines[headerIndex + 1] ?? "")
+      )
+        continue;
 
-      const headers = parseMarkdownTableRow(lines[headerIndex]).map((header) => header.toLowerCase());
+      const headers = parseMarkdownTableRow(lines[headerIndex]).map((header) =>
+        header.toLowerCase(),
+      );
 
-      const modelIndex = headers.indexOf(headers.includes("model") ? "model" : "model configuration");
+      const modelIndex = headers.indexOf(
+        headers.includes("model") ? "model" : "model configuration",
+      );
       if (modelIndex < 0 || headers.includes("training") || headers.includes("estimated cost")) {
         continue;
       }
@@ -822,12 +879,10 @@ function pricingTableFromOpenAiMarkdown(
         const model = normalizeOpenAiModelLabel(label);
         const longOnly = /\(long context\)$/i.test(label);
         const modalityIndex = headers.indexOf("modality");
-        // Preserve the existing image estimate : text input/cache plus image output
-        // TokenBreakdown cannot distinguish image input from text input
+        const isImageModel = model.startsWith("gpt-image-") || model === "chatgpt-image-latest";
+        // Keep text rates for generic rollouts and retain image input rates for modality-aware usage
         const textRow =
-          modalityIndex >= 0 &&
-          model.startsWith("gpt-image-") &&
-          cells[modalityIndex]?.toLowerCase() === "image"
+          modalityIndex >= 0 && isImageModel && cells[modalityIndex]?.toLowerCase() === "image"
             ? tableRows.find(
                 (row) => row[modelIndex] === label && row[modalityIndex]?.toLowerCase() === "text",
               )
@@ -845,6 +900,13 @@ function pricingTableFromOpenAiMarkdown(
 
         if (!shortRates) {
           continue;
+        }
+        if (textRow) {
+          const imageRates = parseMarkdownPricingRates(headers, cells, "short");
+          if (imageRates) {
+            shortRates.imageInputPerMillion = imageRates.inputPerMillion;
+            shortRates.cachedImageInputPerMillion = imageRates.cachedInputPerMillion;
+          }
         }
 
         const longRates = longOnly ? shortRates : parseMarkdownPricingRates(headers, cells, "long");
@@ -976,7 +1038,9 @@ function parsePriceValue(value: string): number | undefined {
 }
 
 function normalizeOpenAiModelLabel(label: string): string {
-  return label.replace(/\s*\((?:<\s*272k\s+context length|(?:short|long) context)\)\s*$/i, "").trim();
+  return label
+    .replace(/\s*\((?:<\s*272k\s+context length|(?:short|long) context)\)\s*$/i, "")
+    .trim();
 }
 
 async function fetchOpenAiPricing(fetcher: typeof fetch): Promise<string> {
@@ -1065,9 +1129,17 @@ function pricingTableFromObject(raw: any, source: string): Map<string, ModelPric
       inputPerMillion: input,
       cachedInputPerMillion:
         row.cachedInputPerMillion ?? row.cache_read ?? row.cached_input_per_million,
+      ...(typeof row.imageInputPerMillion === "number"
+        ? { imageInputPerMillion: row.imageInputPerMillion }
+        : {}),
+      ...(typeof row.cachedImageInputPerMillion === "number"
+        ? { cachedImageInputPerMillion: row.cachedImageInputPerMillion }
+        : {}),
       cacheWritePerMillion:
         row.cacheWritePerMillion ?? row.cache_write ?? row.cache_write_per_million,
-      ...(typeof row.cacheWrite12hPerMillion === "number" ? { cacheWrite12hPerMillion: row.cacheWrite12hPerMillion } : {}),
+      ...(typeof row.cacheWrite12hPerMillion === "number"
+        ? { cacheWrite12hPerMillion: row.cacheWrite12hPerMillion }
+        : {}),
       outputPerMillion: output,
     };
 
@@ -1105,9 +1177,17 @@ function pricingHistoryFromObject(raw: any, source: string): ModelPricingDefinit
       inputPerMillion: input,
       cachedInputPerMillion:
         row.cachedInputPerMillion ?? row.cache_read ?? row.cached_input_per_million,
+      ...(typeof row.imageInputPerMillion === "number"
+        ? { imageInputPerMillion: row.imageInputPerMillion }
+        : {}),
+      ...(typeof row.cachedImageInputPerMillion === "number"
+        ? { cachedImageInputPerMillion: row.cachedImageInputPerMillion }
+        : {}),
       cacheWritePerMillion:
         row.cacheWritePerMillion ?? row.cache_write ?? row.cache_write_per_million,
-      ...(typeof row.cacheWrite12hPerMillion === "number" ? { cacheWrite12hPerMillion: row.cacheWrite12hPerMillion } : {}),
+      ...(typeof row.cacheWrite12hPerMillion === "number"
+        ? { cacheWrite12hPerMillion: row.cacheWrite12hPerMillion }
+        : {}),
       outputPerMillion: output,
     };
 
@@ -1138,9 +1218,16 @@ function bundledPricingTable(): Map<string, ModelPricing> {
   return table;
 }
 
-function bundledPricingCatalog(table = bundledPricingTable()): ModelCatalog {
+export function bundledPricingCatalog(table = bundledPricingTable()): ModelCatalog {
   const catalog = createModelCatalog();
-  const previousPricing = pricingTableFromOpenAiMarkdown(NOVEMBER_5_PRICING_HISTORY, `${HISTORICAL_PRICING_SOURCE} 2026-11-05`);
+  const previousPricing = pricingTableFromOpenAiMarkdown(
+    NOVEMBER_5_PRICING_HISTORY,
+    `${HISTORICAL_PRICING_SOURCE} 2026-11-05`,
+  );
+  const promotionalPricing = pricingTableFromOpenAiMarkdown(
+    GPT_56_SOL_PROMOTIONAL_PRICING,
+    `${HISTORICAL_PRICING_SOURCE} 2026-12-01`,
+  );
   const listPricing = pricingTableFromOpenAiMarkdown(
     OPENAI_PRICING_MARKDOWN_CACHE,
     `bundled OpenAI pricing cache ${BUNDLED_PRICING_DATE}`,
@@ -1159,15 +1246,25 @@ function bundledPricingCatalog(table = bundledPricingTable()): ModelCatalog {
     const effectiveFrom = definition?.releasedOn ?? BUNDLED_PRICING_DATE;
     const changedOn = BUNDLED_PRICE_CHANGE_DATES[key];
     const publishedOn = changedOn ?? effectiveFrom;
+    let cacheWriteHistoryRow = row;
+    let cacheWriteHistoryStart = publishedOn;
     ensureModelDefinition(catalog, key, effectiveFrom, row.source);
 
     if (key === "gpt-5.6-sol" || key === "gpt-5.6-terra" || key === "gpt-5.6-luna") {
       const reducedOn = key === "gpt-5.6-sol" ? "2026-08-21" : "2026-07-30";
+      const reducedRates = promotionalPricing.get(key) ?? row;
       addPricingPeriod(catalog, preReductionGpt56Pricing(key));
       addPricingPeriod(
         catalog,
-        pricingDefinition(pricingForPublishedDate(row, reducedOn), reducedOn),
+        pricingDefinition(pricingForPublishedDate(reducedRates, reducedOn), reducedOn),
       );
+      if (changedOn)
+        addPricingPeriod(
+          catalog,
+          pricingDefinition(pricingForPublishedDate(row, changedOn), changedOn),
+        );
+      cacheWriteHistoryRow = reducedRates;
+      cacheWriteHistoryStart = reducedOn;
     } else if (key === "gpt-rosalind-research") {
       addPricingPeriod(
         catalog,
@@ -1193,15 +1290,27 @@ function bundledPricingCatalog(table = bundledPricingTable()): ModelCatalog {
       const tierStartDates = new Set(Object.values(BUNDLED_TIER_START_DATES[key] ?? {}));
       for (const startsOn of tierStartDates) {
         if (startsOn <= publishedOn) continue;
-        addPricingPeriod(catalog, pricingDefinition(pricingForPublishedDate(row, startsOn), startsOn));
+        addPricingPeriod(
+          catalog,
+          pricingDefinition(pricingForPublishedDate(row, startsOn), startsOn),
+        );
       }
       const listRow = listPricing.get(key);
       if (listRow && !samePricing(row, listRow)) {
         addPricingPeriod(catalog, pricingDefinition(listRow, ULTRAFAST_LIST_START));
       }
     }
-    if (row.cacheWrite12hPerMillion !== undefined && publishedOn < CACHE_WRITE_12H_START) {
-      addPricingPeriod(catalog, pricingDefinition(pricingForPublishedDate(row, CACHE_WRITE_12H_START), CACHE_WRITE_12H_START));
+    if (
+      cacheWriteHistoryRow.cacheWrite12hPerMillion !== undefined &&
+      cacheWriteHistoryStart < CACHE_WRITE_12H_START
+    ) {
+      addPricingPeriod(
+        catalog,
+        pricingDefinition(
+          pricingForPublishedDate(cacheWriteHistoryRow, CACHE_WRITE_12H_START),
+          CACHE_WRITE_12H_START,
+        ),
+      );
     }
   }
 
@@ -1218,7 +1327,10 @@ function overlayCurrentPricing(
   respectPublishedDates = false,
 ): ModelCatalog {
   for (const [key, snapshotRow] of table) {
-    if (snapshotRow.aliasFor || (respectPublishedDates && snapshotRow.source.startsWith(HISTORICAL_PRICING_SOURCE))) {
+    if (
+      snapshotRow.aliasFor ||
+      (respectPublishedDates && snapshotRow.source.startsWith(HISTORICAL_PRICING_SOURCE))
+    ) {
       continue;
     }
 
@@ -1266,7 +1378,10 @@ function pricingForPublishedDate(row: ModelPricing, date: string): ModelPricing 
     };
     if (tiers) {
       for (const [tier, context] of Object.entries(tiers) as [PricingTier, ContextPricing][]) {
-        tiers[tier] = { short: without12h(context.short), ...(context.long ? { long: without12h(context.long) } : {}) };
+        tiers[tier] = {
+          short: without12h(context.short),
+          ...(context.long ? { long: without12h(context.long) } : {}),
+        };
       }
     }
     const { cacheWrite12hPerMillion, ...earlier } = row;
@@ -1495,6 +1610,8 @@ function pricingFingerprint(row: ModelPricing) {
   return {
     inputPerMillion: row.inputPerMillion,
     cachedInputPerMillion: row.cachedInputPerMillion,
+    imageInputPerMillion: row.imageInputPerMillion,
+    cachedImageInputPerMillion: row.cachedImageInputPerMillion,
     cacheWritePerMillion: row.cacheWritePerMillion,
     cacheWrite12hPerMillion: row.cacheWrite12hPerMillion,
     outputPerMillion: row.outputPerMillion,
@@ -1504,7 +1621,10 @@ function pricingFingerprint(row: ModelPricing) {
 
 function addBundledFallbackRows(table: Map<string, ModelPricing>): void {
   for (const [date, markdown] of Object.entries(RETIRED_OPENAI_PRICING_MARKDOWN)) {
-    for (const [key, row] of pricingTableFromOpenAiMarkdown(markdown, `${HISTORICAL_PRICING_SOURCE} ${date}`)) {
+    for (const [key, row] of pricingTableFromOpenAiMarkdown(
+      markdown,
+      `${HISTORICAL_PRICING_SOURCE} ${date}`,
+    )) {
       if (!table.has(key)) table.set(key, row);
     }
   }
@@ -1634,8 +1754,16 @@ function ratesFromRow(row: ModelPricing): PricingRates {
   return {
     inputPerMillion: row.inputPerMillion,
     cachedInputPerMillion: row.cachedInputPerMillion,
+    ...(row.imageInputPerMillion === undefined
+      ? {}
+      : { imageInputPerMillion: row.imageInputPerMillion }),
+    ...(row.cachedImageInputPerMillion === undefined
+      ? {}
+      : { cachedImageInputPerMillion: row.cachedImageInputPerMillion }),
     cacheWritePerMillion: row.cacheWritePerMillion,
-    ...(row.cacheWrite12hPerMillion === undefined ? {} : { cacheWrite12hPerMillion: row.cacheWrite12hPerMillion }),
+    ...(row.cacheWrite12hPerMillion === undefined
+      ? {}
+      : { cacheWrite12hPerMillion: row.cacheWrite12hPerMillion }),
     outputPerMillion: row.outputPerMillion,
   };
 }
@@ -1660,11 +1788,19 @@ function scaleRates(rates: PricingRates, multiplier: number): PricingRates {
       typeof rates.cachedInputPerMillion === "number"
         ? rates.cachedInputPerMillion * multiplier
         : undefined,
+    ...(rates.imageInputPerMillion === undefined
+      ? {}
+      : { imageInputPerMillion: rates.imageInputPerMillion * multiplier }),
+    ...(rates.cachedImageInputPerMillion === undefined
+      ? {}
+      : { cachedImageInputPerMillion: rates.cachedImageInputPerMillion * multiplier }),
     cacheWritePerMillion:
       typeof rates.cacheWritePerMillion === "number"
         ? rates.cacheWritePerMillion * multiplier
         : undefined,
-    ...(rates.cacheWrite12hPerMillion === undefined ? {} : { cacheWrite12hPerMillion: rates.cacheWrite12hPerMillion * multiplier }),
+    ...(rates.cacheWrite12hPerMillion === undefined
+      ? {}
+      : { cacheWrite12hPerMillion: rates.cacheWrite12hPerMillion * multiplier }),
     outputPerMillion: rates.outputPerMillion * multiplier,
   };
 }
@@ -1676,7 +1812,9 @@ function longContextRates(rates: PricingRates): PricingRates {
       typeof rates.cachedInputPerMillion === "number" ? rates.cachedInputPerMillion * 2 : undefined,
     cacheWritePerMillion:
       typeof rates.cacheWritePerMillion === "number" ? rates.cacheWritePerMillion * 2 : undefined,
-    ...(rates.cacheWrite12hPerMillion === undefined ? {} : { cacheWrite12hPerMillion: rates.cacheWrite12hPerMillion * 2 }),
+    ...(rates.cacheWrite12hPerMillion === undefined
+      ? {}
+      : { cacheWrite12hPerMillion: rates.cacheWrite12hPerMillion * 2 }),
     outputPerMillion: rates.outputPerMillion * 1.5,
   };
 }

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -18,12 +17,12 @@ import type {
   WhamAnalytics,
 } from "../src/types";
 import { loadUsageDatasets } from "../src/usage-json";
+import { buildDemoAudit, buildDemoPlatform, buildDemoWallets, demoHash } from "./demo-evidence";
 
 const FIRST_USAGE_DATE = "2026-01-01";
-const LAST_USAGE_DATE = "2026-09-23";
-const DEMO_DAY_COUNT =
-  Math.round((Date.parse(LAST_USAGE_DATE) - Date.parse(FIRST_USAGE_DATE)) / 86_400_000) + 1;
-const GENERATED_AT = "2026-09-23T12:00:00.000Z";
+const LAST_USAGE_DATE = "2026-12-01";
+const GENERATED_AT = `${LAST_USAGE_DATE}T22:00:00.000Z`;
+const WHAM_AS_OF = `${LAST_USAGE_DATE}T21:15:00.000Z`;
 const TIMEZONE = "Europe/Paris";
 const DEMO_PATH = resolve("demo.json");
 const DEMO_REPORT_DIR = resolve("output/demo");
@@ -73,11 +72,18 @@ const TURN_STARTS = [
 
 export async function buildDemoDataset(): Promise<UsageDataset> {
   const dates = inclusiveDates(FIRST_USAGE_DATE, LAST_USAGE_DATE);
-  const events = dates.map(buildTokenEvent);
+  const dailyEvents = dates.map(buildTokenEvent);
+  const { events, threads, ...audit } = buildDemoAudit(dailyEvents, CODEX_HOMES, TIMEZONE);
   const capabilityEvents = buildCapabilityEvents(dates);
-  const localTotals = new Map(events.map((event) => [event.date, event.breakdown.totalTokens]));
+  const localTotals = new Map(
+    dailyEvents.map((event) => [event.date, event.breakdown.totalTokens]),
+  );
   const profile = buildProfile(dates, localTotals);
-  const analytics = buildAnalytics(dates, events, profile);
+  const wallets = buildDemoWallets(GENERATED_AT);
+  const analytics = buildAnalytics(dates, dailyEvents, profile, threads);
+  analytics.creditBalances = wallets.codex;
+  analytics.accountLabel = "Demo Codex account";
+  analytics.usage!.credits!.balance = wallets.codex.at(-1)!.balance.toFixed(2);
   const pricing = await loadPricing({ source: "bundled", effectiveDate: LAST_USAGE_DATE });
   const themes = resolveUsageThemes(CODEX_HOMES, "EDM115");
   const dataset = buildDataset({
@@ -87,6 +93,7 @@ export async function buildDemoDataset(): Promise<UsageDataset> {
       endpoint: "/wham/profiles/me",
     },
     events,
+    ...audit,
     capabilityEvents,
     codexHomes: CODEX_HOMES,
     sourceMode: "hybrid",
@@ -96,8 +103,8 @@ export async function buildDemoDataset(): Promise<UsageDataset> {
     localStats: {
       rolloutFiles: dates.length,
       sqliteDatabases: 2,
-      sqliteThreads: 64,
-      threads: buildDemoThreads(),
+      sqliteThreads: threads.length,
+      threads,
       parseErrors: [],
       coverage: {
         status: "complete",
@@ -108,15 +115,15 @@ export async function buildDemoDataset(): Promise<UsageDataset> {
         missingRoots: [],
       },
       cache: {
-        version: 4,
-        hits: 168,
+        version: 6,
+        hits: 3524,
         misses: 13,
         invalidations: 4,
         reusedBytes: 428_736_512,
       },
     },
     pricing,
-    estimateModel: "gpt-5.5",
+    estimateModel: "gpt-6.2-sol",
     theme: themes.theme,
     themeChoice: themes.themeChoice,
     availableThemes: themes.availableThemes,
@@ -131,6 +138,8 @@ export async function buildDemoDataset(): Promise<UsageDataset> {
     legacyOverlaps: 0,
   };
   dataset.payments = buildPayments();
+  dataset.externalCreditBalances = wallets.external;
+  dataset.platform = buildDemoPlatform(dates, GENERATED_AT);
   return dataset;
 }
 
@@ -151,9 +160,11 @@ export async function writeDemoDataset(
   }
 
   const [reloaded] = loadUsageDatasets([DEMO_PATH]);
+  const { catalog } = await loadPricing({ source: "bundled", effectiveDate: LAST_USAGE_DATE });
   const output = await writeOutputs(reloaded, DEMO_REPORT_DIR, {
     includePng: true,
     reportOnly: false,
+    pricingCatalog: catalog,
   });
   const reportPath = output.files.find((path) => path.endsWith("usage-report.html"));
   if (!reportPath) {
@@ -179,27 +190,30 @@ function buildTokenEvent(date: string, index: number): TokenEvent {
   const home = CODEX_HOMES[index % CODEX_HOMES.length];
   const model = modelForDate(date, index);
   const reasoningEffort = ["low", "medium", "high", "xhigh"][index % 4];
-  const serviceTier = index % 5 === 0 ? "priority" : "default";
+  const serviceTier =
+    model === "gpt-6.1-sol" && date >= "2026-10-08" && index % 7 === 0
+      ? "ultrafast"
+      : index % 5 === 0
+        ? "priority"
+        : "default";
   const modelAttribution = index % 9 === 0 ? "metadata" : "observed";
   const reasoningEffortAttribution = index % 7 === 0 ? "metadata" : "observed";
   const serviceTierAttribution = index % 11 === 0 ? "inferred" : "observed";
   const breakdown = buildTokenBreakdown(index, date);
-  const cyberAccessProgram =
-    date >= "2026-09-03" && index % 7 === 0
-      ? "daybreak_blue"
-      : date >= "2026-09-22" && index % 5 === 0
-        ? "daybreak_red"
-        : index % 13 === 0
-          ? "standard"
-          : undefined;
   const eventNumber = String(index + 1).padStart(4, "0");
+  const weekday = new Date(`${date}T00:00:00.000Z`).getUTCDay();
+  const typicalHours =
+    weekday === 0 || weekday === 6
+      ? [8, 10, 11, 14, 16, 20]
+      : [7, 8, 8, 9, 10, 13, 14, 14, 15, 17, 18];
+  const hour = typicalHours[(index * 19 + Math.floor(index / 4)) % typicalHours.length];
   return {
     eventId: `demo-event-${eventNumber}`,
     homePath: home.path,
     homeLabel: home.label,
     rolloutPath: `${home.path}/sessions/rollout-${date}.jsonl`,
-    threadId: `demo-thread-${String(Math.floor(index / 3) + 1).padStart(4, "0")}`,
-    timestamp: `${date}T${String(8 + (index % 10)).padStart(2, "0")}:24:00.000Z`,
+    threadId: `demo-thread-${String(2 * Math.floor(index / 12) + (index % 2) + 1).padStart(4, "0")}`,
+    timestamp: `${date}T${String(hour).padStart(2, "0")}:24:00.000Z`,
     date,
     model,
     modelAttribution,
@@ -208,7 +222,7 @@ function buildTokenEvent(date: string, index: number): TokenEvent {
     serviceTier,
     serviceTierInferred: serviceTierAttribution === "inferred",
     serviceTierAttribution,
-    cyberAccessProgram,
+    cyberAccessProgram: index % 17 === 0 ? undefined : "standard",
     source: ["desktop", "vscode", "exec"][index % 3],
     planType: "plus",
     breakdown,
@@ -217,14 +231,15 @@ function buildTokenEvent(date: string, index: number): TokenEvent {
 }
 
 function buildTokenBreakdown(index: number, date: string): TokenBreakdown {
-  const progress = index / (DEMO_DAY_COUNT - 1);
+  const progress = Math.min(1, index / 265);
   const summerRamp = Math.max(0, (progress - 0.56) / 0.44);
+  const autumnGrowth = Math.max(0, index - 265) * 295_000;
   const weekday = new Date(`${date}T00:00:00.000Z`).getUTCDay();
   const weekdayMultiplier = weekday === 0 || weekday === 6 ? 0.64 : 1;
   const wave = 0.82 + ((index * 37) % 41) / 100;
   const launchBoost = date >= "2026-04-23" ? 1.06 : 1;
   const totalTokens = Math.round(
-    (14_000_000 + 105_000_000 * progress + 75_000_000 * summerRamp) *
+    (14_000_000 + 105_000_000 * progress + 75_000_000 * summerRamp + autumnGrowth) *
       weekdayMultiplier *
       wave *
       launchBoost *
@@ -244,6 +259,9 @@ function buildTokenBreakdown(index: number, date: string): TokenBreakdown {
 }
 
 function modelForDate(date: string, index: number): string {
+  if (date >= "2026-11-17" && index % 3 !== 0) return index % 5 ? "gpt-6.2-sol" : "gpt-6-astra";
+  if (date >= "2026-10-26" && index % 5 === 2) return "gpt-6.1-terra";
+  if (date >= "2026-09-29" && index % 4 !== 1) return "gpt-6.1-sol";
   if (date >= "2026-09-22") return index % 2 ? "gpt-6-luna" : "gpt-6-sol";
   if (date >= "2026-09-03") return index % 4 === 0 ? "gpt-5.6-sol" : "gpt-6-astra";
   if (date >= "2026-08-21") return ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"][index % 3];
@@ -252,25 +270,6 @@ function modelForDate(date: string, index: number): string {
   if (date >= "2026-03-05") return "gpt-5.4";
   if (date >= "2026-02-05") return "gpt-5.3-codex";
   return "gpt-5.2-codex";
-}
-
-function buildDemoThreads(): UsageDataset["local"]["threads"] {
-  const titles = [
-    "Refine a sample product dashboard",
-    "Untitled chat",
-    "Untitled chat",
-    "Compare two demo API designs",
-    "codex-auto-review",
-    "codex-auto-review",
-  ];
-  return titles.map((title, index) => ({
-    threadId: `demo-chat-${String(index + 1).padStart(3, "0")}`,
-    title,
-    createdAt: `2026-09-${String(17 + index).padStart(2, "0")}T09:00:00.000Z`,
-    updatedAt: `2026-09-${String(18 + index).padStart(2, "0")}T12:00:00.000Z`,
-    archived: false,
-    homeLabel: CODEX_HOMES[index % CODEX_HOMES.length].label,
-  }));
 }
 
 function buildCapabilityEvents(dates: string[]): CapabilityUsageEvent[] {
@@ -421,6 +420,7 @@ function buildAnalytics(
   dates: string[],
   events: TokenEvent[],
   profile: AccountProfileResponse,
+  threads: UsageDataset["local"]["threads"],
 ): WhamAnalytics {
   const dailyTokenUsageBreakdown: NonNullable<WhamAnalytics["dailyTokenUsageBreakdown"]>["data"] =
     [];
@@ -453,10 +453,12 @@ function buildAnalytics(
     const turns = 3 + (index % 9);
     const threads = 1 + (index % 3);
     const fastShare = index % 5 === 0 ? 0.42 : 0.18;
+    const ultrafastShare = event.serviceTier === "ultrafast" ? 0.12 : 0;
     const reviewCredits = roundMoney(credits * 0.04);
     const primaryCredits = roundMoney(credits - reviewCredits);
-    const standardCredits = roundMoney(primaryCredits * (1 - fastShare));
-    const fastCredits = roundMoney(primaryCredits - standardCredits);
+    const fastCredits = roundMoney(primaryCredits * fastShare);
+    const ultrafastCredits = roundMoney(primaryCredits * ultrafastShare);
+    const standardCredits = roundMoney(primaryCredits - fastCredits - ultrafastCredits);
     const reviewTurns = index % 4 === 0 ? 1 : 0;
     const primaryTurns = turns - reviewTurns;
     const reviewThreads = reviewTurns && threads > 1 ? 1 : 0;
@@ -475,6 +477,9 @@ function buildAnalytics(
       models: [
         { model: event.model, speed: "standard", credits: standardCredits },
         { model: event.model, speed: "fast", credits: fastCredits },
+        ...(ultrafastCredits
+          ? [{ model: event.model, speed: "ultrafast", credits: ultrafastCredits }]
+          : []),
         { model: "codex-auto-review", speed: "standard", credits: reviewCredits },
       ],
     });
@@ -591,13 +596,12 @@ function buildAnalytics(
       rateLimit: {
         primaryUsedPercent: 42,
         secondaryUsedPercent: 37,
-        primaryResetAt: 1_783_113_600,
-        secondaryResetAt: 1_783_718_400,
+        primaryResetAt: Date.parse("2026-12-01T23:00:00Z") / 1_000,
+        secondaryResetAt: Date.parse("2026-12-07T00:00:00Z") / 1_000,
       },
       credits: {
         hasCredits: true,
         unlimited: false,
-        balance: "86.40",
         overageLimitReached: false,
         approxLocalMessages: [420, 510],
         approxCloudMessages: [110, 145],
@@ -606,13 +610,13 @@ function buildAnalytics(
     dailyTokenUsageBreakdown: {
       units: "percent",
       groupBy: "day",
-      dataFreshnessTs: "2026-09-23T03:15:00.000Z",
+      dataFreshnessTs: WHAM_AS_OF,
       data: dailyTokenUsageBreakdown,
     },
     planLimitHistory: buildDemoPlanHistory(),
     pluginUsage: buildDemoToolActivity(dates, "plugin"),
     skillUsage: buildDemoToolActivity(dates, "skill"),
-    topChats: buildDemoTopChats(),
+    topChats: buildDemoTopChats(threads),
     workspaceUsageCounts: {
       groupBy: "day",
       data: workspaceUsageCounts,
@@ -643,7 +647,7 @@ function buildAnalytics(
           environment: "Demo workspace",
           status: "Ready for review",
           branch: "demo/analytics-dashboard",
-          updatedAt: 1_783_108_800,
+          updatedAt: Date.parse("2026-12-01T15:40:00Z") / 1_000,
           archived: false,
           pullRequests: 2,
         },
@@ -652,7 +656,7 @@ function buildAnalytics(
           environment: "Demo cloud",
           status: "In progress",
           branch: "demo/responsive-report",
-          updatedAt: 1_782_849_600,
+          updatedAt: Date.parse("2026-11-26T14:00:00Z") / 1_000,
           archived: false,
           pullRequests: 1,
         },
@@ -661,7 +665,7 @@ function buildAnalytics(
           environment: "Demo workspace",
           status: "Completed",
           branch: "demo/pricing-history",
-          updatedAt: 1_780_257_600,
+          updatedAt: Date.parse("2026-11-12T10:35:00Z") / 1_000,
           archived: true,
           pullRequests: 1,
         },
@@ -718,9 +722,9 @@ function buildAnalytics(
 function buildDemoPlanHistory(): NonNullable<WhamAnalytics["planLimitHistory"]> {
   const periods: NonNullable<WhamAnalytics["planLimitHistory"]>["periods"] = [];
   for (const [index, start] of [
-    "2026-09-07T00:00:00Z",
-    "2026-09-14T00:00:00Z",
-    "2026-09-21T00:00:00Z",
+    "2026-11-16T00:00:00Z",
+    "2026-11-23T00:00:00Z",
+    "2026-11-30T00:00:00Z",
   ].entries()) {
     const used = [4840, 3720, 570][index];
     periods.push({
@@ -735,7 +739,7 @@ function buildDemoPlanHistory(): NonNullable<WhamAnalytics["planLimitHistory"]> 
     });
   }
   for (let index = 0; index < 5; index += 1) {
-    const start = new Date(Date.parse("2026-09-22T18:00:00Z") + index * 5 * 3600000);
+    const start = new Date(Date.parse("2026-11-30T22:00:00Z") + index * 5 * 3600000);
     const used = [220, 410, 315, 180, 80][index];
     periods.push({
       id: `demo-five-hour-${index + 1}`,
@@ -749,8 +753,8 @@ function buildDemoPlanHistory(): NonNullable<WhamAnalytics["planLimitHistory"]> 
     });
   }
   return {
-    dataAsOf: "2026-09-23T03:15:00Z",
-    coverageStart: "2026-09-07T00:00:00Z",
+    dataAsOf: WHAM_AS_OF,
+    coverageStart: "2026-11-16T00:00:00Z",
     coverageComplete: false,
     approximate: true,
     boundaryToleranceSeconds: 60,
@@ -773,10 +777,10 @@ function demoLimitBreakdowns(
     {
       dimension: "model",
       rows: split([
-        { key: "gpt-6-astra", share: 0.7296 },
-        { key: "gpt-5.6-sol", share: 0.1152 },
-        { key: "gpt-6-sol", share: 0.0672 },
-        { key: "gpt-6-luna", share: 0.048 },
+        { key: "gpt-6.1-sol", share: 0.37 },
+        { key: "gpt-6.2-sol", share: 0.31 },
+        { key: "gpt-6-astra", share: 0.19 },
+        { key: "gpt-6-luna", share: 0.09 },
         { key: "codex-auto-review", share: 0.04 },
       ]),
     },
@@ -797,7 +801,7 @@ function buildDemoToolActivity(
       ? ["Unified Computer Use", "Codex App Tools", "Thoughts", "Other"]
       : ["Using Superpowers", "Thoughts", "Verification Before Completion", "Other"];
   return {
-    dataFreshnessTs: "2026-09-23T03:15:00.000Z",
+    dataFreshnessTs: WHAM_AS_OF,
     data: dates.slice(-30).map((date, index) => ({
       date,
       rows: names.map((label, nameIndex) => ({
@@ -809,11 +813,16 @@ function buildDemoToolActivity(
   };
 }
 
-function buildDemoTopChats(): NonNullable<WhamAnalytics["topChats"]> {
+function buildDemoTopChats(
+  threads: UsageDataset["local"]["threads"],
+): NonNullable<WhamAnalytics["topChats"]> {
   const weekly = [29.14, 5.8, 2.4, 1.3, 0.7, 0.2];
+  const recent = [...threads]
+    .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
+    .slice(0, weekly.length);
   return {
-    dataAsOf: "2026-09-23T03:15:00.000Z",
-    chats: buildDemoThreads().map((thread, index) => ({
+    dataAsOf: WHAM_AS_OF,
+    chats: recent.map((thread, index) => ({
       threadId: thread.threadId,
       title: thread.title,
       homeLabel: thread.homeLabel,
@@ -823,7 +832,7 @@ function buildDemoTopChats(): NonNullable<WhamAnalytics["topChats"]> {
       balanceUsageCredits: index % 3 === 0 ? 0 : roundMoney(index * 0.35),
       groups: [
         {
-          model: index % 2 ? "gpt-5.6-sol" : "gpt-6-astra",
+          model: index % 2 ? "gpt-6.1-sol" : "gpt-6.2-sol",
           reasoningEffort: "medium",
           speed: "fast",
           fiveHourLimitPercent: roundMoney(weekly[index] / 4),
@@ -868,16 +877,24 @@ function buildPayments(): PaymentHistory {
     "2026-07": 200,
     "2026-08": 200,
     "2026-09": 200,
+    "2026-10": 200,
+    "2026-11": 200,
+    "2026-12": 200,
   };
   return {
     currency: "USD",
     fetched: true,
     complete: true,
     endpoint: "/payments/transaction-history",
-    transactions: Object.entries(amounts).map(([month, amountUsd]) => ({
-      fingerprint: stableHash(`demo-payment:${month}`),
+    transactions: Object.entries(amounts).map(([month, amountUsd], index) => ({
+      fingerprint: demoHash(`demo-payment:${month}`),
       month,
       amountUsd,
+      ...(month >= "2026-02"
+        ? {
+            paidAt: `${month}-${month === "2026-12" ? "01" : String(3 + (index % 8)).padStart(2, "0")}`,
+          }
+        : {}),
     })),
     overrides: {
       "2026-06": 200,
@@ -893,10 +910,6 @@ function buildPayments(): PaymentHistory {
       repeatedCursor: false,
     },
   };
-}
-
-function stableHash(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function roundMoney(value: number): number {

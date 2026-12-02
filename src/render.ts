@@ -1,4 +1,5 @@
-import type { DailyUsage, UsageDataset, UsageTheme } from "./types";
+import type { UsageDataset, UsageTheme } from "./types";
+import { buildCombinedPlatformUsage, type CombinedUsageDay } from "./platform-combined";
 
 import { paymentDateTotals } from "./payments";
 import {
@@ -150,6 +151,7 @@ export function renderCapabilitiesPieSvg(dataset: UsageDataset): string {
 export function renderHeatmapSvg(
   dataset: UsageDataset,
   mode: "daily" | "weekly" | "cumulative",
+  daily = dataset.platform ? buildCombinedPlatformUsage(dataset).daily : dataset.daily,
 ): string {
   const theme = dataset.theme;
   const colors = theme.colors.cells;
@@ -157,7 +159,7 @@ export function renderHeatmapSvg(
   const gap = 4;
   const top = 34;
   const left = 42;
-  const values = valueMap(dataset.daily, mode);
+  const values = valueMap(daily, mode);
   const max = Math.max(1, ...values.map((day) => day.value));
   const columns = Math.max(1, Math.ceil(values.length / 7));
   const width = Math.max(820, left + columns * (cell + gap) + 34);
@@ -172,8 +174,11 @@ export function renderHeatmapSvg(
       const y = top + row * (cell + gap);
       const fill = colorFor(day.value, max, colors);
 
+      const platform = day.platformTokens
+        ? `, API Platform ${compactNumber(day.platformTokens)}`
+        : "";
       return `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="${fill}">
-      <title>${escapeHtml(`${day.date} : ${compactNumber(day.value)} tokens, local ${compactNumber(day.localTokens)}, cost ${money(day.cost)}`)}</title>
+      <title>${escapeHtml(`${day.date} : ${compactNumber(day.value)} tokens, local ${compactNumber(day.localTokens)}${platform}, cost ${money(day.cost)}`)}</title>
     </rect>`;
     })
     .join("\n");
@@ -183,7 +188,7 @@ export function renderHeatmapSvg(
     height,
     theme,
     `
-    <text x="${left}" y="22" class="title">Codex token activity - ${mode}</text>
+    <text x="${left}" y="22" class="title">${values.some(({ platformTokens }) => platformTokens !== 0) ? "Codex and API Platform" : "Codex"} token activity - ${mode}</text>
     ${rects}
     ${legend(width - 190, legendY, colors)}
   `,
@@ -194,9 +199,14 @@ export function renderChartSvg(
   dataset: UsageDataset,
   mode: UsageTrendMode,
   style: "bar" | "area" = mode === "daily" ? "bar" : "area",
+  daily = dataset.platform ? buildCombinedPlatformUsage(dataset).daily : dataset.daily,
 ): string {
   const { width, height } = USAGE_TREND_SIZE;
-  const trend = renderUsageTrend(buildUsageTrend(dataset.daily, mode), mode, style, dataset.theme, { tokens: compactNumber, money, escape: escapeHtml });
+  const trend = renderUsageTrend(buildUsageTrend(daily, mode), mode, style, dataset.theme, {
+    tokens: compactNumber,
+    money,
+    escape: escapeHtml,
+  });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img">${trend}</svg>`;
 }
 
@@ -348,9 +358,15 @@ export function renderRoiSvg(dataset: UsageDataset): string {
 }
 
 function valueMap(
-  daily: DailyUsage[],
+  daily: CombinedUsageDay[],
   mode: "daily" | "weekly" | "cumulative",
-): Array<{ date: string; value: number; localTokens: number; cost: number }> {
+): Array<{
+  date: string;
+  value: number;
+  localTokens: number;
+  platformTokens: number;
+  cost: number;
+}> {
   let cumulative = 0;
   const weekly = new Map<string, number>();
 
@@ -377,6 +393,7 @@ function valueMap(
             ? (weekly.get(day.date) ?? 0)
             : cumulative,
       localTokens: day.localTokens.totalTokens,
+      platformTokens: day.platform?.breakdown.totalTokens ?? 0,
       cost: day.estimatedCostUsd,
     };
   });

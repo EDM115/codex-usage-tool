@@ -4,271 +4,267 @@
 
 <img src="./codex_icon.webp" alt="Codex usage tool icon" width="128">
 
-Generate self-contained, offline Codex usage reports from local `.codex` folders, shared `usage-data.json` files and authenticated ChatGPT/Codex dashboard APIs  
-Combine usage across machines and surfaces, reconciling authoritative backend totals with local rollout details : models, reasoning effort, cached input, output tokens, cost estimates, themes, surfaces and cloud task metadata
+**Interactive, offline reports for Codex and OpenAI Platform usage**  
+Bring together local sessions, saved usage files and account data across machines. Explore token usage, estimated Codex costs, billed API spend, plan limits and agent activity.
 
-![Demo composited](./demo.png)
+![Demo report in four themes](./demo.png)
 
 </div>
 
 > [!TIP]  
-> Using Cline ? Check out https://github.com/EDM115/cline-usage-tool !
+> Using Cline? Try [Cline usage tool](https://github.com/EDM115/cline-usage-tool)!
 
 ## What it produces
 
-- Interactive `usage-report.html` with Codex-anchored 7d/30d/90d ranges, payment-aware all-time coverage, token heatmaps, token and estimated-cost trends with cost per million tokens, token-composition drilldowns, subscription ROI, WHAM dashboard breakdowns, daily usage attribution by feature/model/surface/turn start, 5-hour and weekly plan-limit history, top chats, tool activity, messages by model/surface, local-session and prompt-cache metrics, coverage and attribution diagnostics, hover details and per-chart SVG/PNG downloads
-- Static SVG/PNG heatmaps and charts for daily, weekly and cumulative views, plus the available attribution, tool activity and message charts
-- Version-4 `usage-data.json` with the normalized dataset, event identities, source manifests, local chat metadata, new account analytics, privacy-filtered payment facts, distinct session counts, attribution completeness/certainty, local coverage, parse-cache statistics and merge diagnostics used by the report
-- `cost-estimate.csv` for daily token and cost analysis
-- Reports styled from the first selected Codex home theme, including named theme fallbacks when the config only stores a theme name
+| File | What you get |
+| --- | --- |
+| `usage-report.html` | A single interactive file you can open offline. Filter by date, inspect chart details and download individual charts as SVG or PNG. |
+| `usage-data.json` | A portable snapshot for rebuilding the report or merging data across machines. It carries the usage, source, coverage and attribution details behind the report. |
+| `cost-estimate.csv` | Daily Codex tokens and estimated API-equivalent costs. |
+| `platform-costs.csv` | Daily billed API amounts by currency, when Platform Costs data is available. |
+| SVG and PNG charts | Standalone exports of heatmaps, trends and other enabled views with data. |
 
 ## Preview
 
-![Daily intensity](https://i.postimg.cc/rwf9kSKR/01recap.png)  
-![Usage trend](https://i.postimg.cc/BnmC0xXK/02usage.png)  
-![Return on investment](https://i.postimg.cc/pLsBHDp8/03roi.png)  
-![Total Usage history](https://i.postimg.cc/SxgGhWJ9/04usagehistory.png)  
-![Tool activity](https://i.postimg.cc/FHTx4j73/05toolactivity.png)  
-![Messages](https://i.postimg.cc/9QLBhGrP/06messages.png)  
-![Plan usage history](https://i.postimg.cc/fR8vNxJf/07planusage.png)  
-![Top chats](https://i.postimg.cc/YCdxH1hf/08topchats.png)  
-![Models](https://i.postimg.cc/T3tc6rpc/09usagemodels.png)  
-![Models (with daybreak)](https://i.postimg.cc/zGxkrnV0/10usagemodelsdaybreak.png)  
-![Thinking effort + Mode mix + Cyber access program](https://i.postimg.cc/rwf9kSKg/11usagethinkingmodedaybreak.png)  
-![Tokens repartition](https://i.postimg.cc/XYsgbwp2/12usagetokens.png)  
-![Surfaces](https://i.postimg.cc/Mp9YSyvP/13usagesurfaces.png)  
-![Skills & Plugins](https://i.postimg.cc/13vKQpf7/14usageskillsplugins.png)
+[Browse screenshots of every card and its available views](./docs/preview/README.md)  
+[See every generated image](https://github.com/EDM115/codex-usage-tool/issues/1)
 
-Generated images : [examples](https://github.com/EDM115/codex-usage-tool/issues/1)  
-Run `bun demo:image` to regenerate `demo.png` from the current deterministic demo report. Google Chrome captures a 1280 × 720 viewport at 1.5× density, producing a Full HD 1920 × 1080 image with Daily, Auto chart, All time and abbreviated counts in the EDM115, catppuccin-latte, codex-dark and matrix-dark themes. Set `DEMO_CHROME_PATH` if Chrome is outside its usual location. The four source screenshots are saved in `output/demo-capture/`
+![Title, controls and summary stats](./docs/preview/overview.png)
+![Usage by date](./docs/preview/daily-intensity-daily.png)
+![Usage trend](./docs/preview/usage-trend.png)
+![Token speed](./docs/preview/token-speed.png)
+![Return on investment](./docs/preview/return-on-investment.png)
+![Tokens by model](./docs/preview/api-platform-model-tokens.png)
+![Billed cost (USD)](./docs/preview/api-platform-cost-usd.png)
+![Total usage history by model](./docs/preview/total-usage-history-model.png)
+![Local tool calls](./docs/preview/tool-activity-local.png)
+![Messages by model](./docs/preview/messages-model.png)
+![Tokens by root chat](./docs/preview/delegation-tokens.png)
+![Allowance by turn start](./docs/preview/plan-usage-history-turn.png)
+![Local plan headroom](./docs/preview/plan-usage-history-headroom.png)
+![Context pressure](./docs/preview/plan-usage-history-context.png)
+![Top chats](./docs/preview/top-chats.png)
+![Usage breakdown (one model)](./docs/preview/usage-breakdown-part-05.png)
+![Usage breakdown (token breakdown)](./docs/preview/usage-breakdown-part-11.png)
+![Usage breakdown (surfaces)](./docs/preview/usage-breakdown-part-12.png)
+![Usage breakdown (plugins & skills)](./docs/preview/usage-breakdown-part-13.png)
 
-## Data sources
+## Quick start
 
-The report combines these sources :
-
-- **Profile API totals** from `/profiles/me` : authoritative daily total token usage when available
-- **Local `.codex` enrichment** from streamed rollout JSONL files and SQLite thread databases : model, token breakdown, reasoning effort, source home, distinct sessions, prompt-cache savings at API-equivalent prices, attribution quality and local cost context
-- **Generated `usage-data.json` inputs** : portable normalized datasets with source and event identities that can be rendered again or combined with other machines without copying their `.codex` folders
-- **WHAM dashboard analytics** from the Codex cloud dashboard : model turns, surface tokens, current and archived task samples, PR metadata, task diff summaries, daily attribution, plan-limit history, tool activity, messages and per-thread plan usage when local thread IDs are available
-- **Payment transaction history** from `/payments/transaction-history` when a live Codex home provides an authenticated account ID : paid USD transactions, including subscriptions, manual credit purchases and automatic credit reloads, used only for the ROI comparison
-- **Explicit monthly payment overrides** from `--payments-json` : a root JSON object such as `{"2026-06":24,"2026-07":119.87}` whose values are USD amounts
-- **Pricing metadata** from the live [OpenAI pricing reference](https://developers.openai.com/api/docs/pricing), combined with a bundled effective-dated history and [`models.dev`](https://models.dev/) fallback rows
-
-`hybrid` mode keeps backend totals authoritative and uses local files to explain the visible portion. Backend-only tokens remain included  
-Local enriched tokens can exceed total tokens when the backend has not processed that day's usage yet. The Codex App may likewise show 0 tokens until the next day
-
-## Installation
+Install Bun 1.3 or newer, then clone the repo and install its dependencies :
 
 ```pwsh
 git clone https://github.com/EDM115/codex-usage-tool.git
 cd codex-usage-tool
 bun install --frozen-lockfile
-```
-
-Requirements :
-
-- Bun 1.3.3 or newer
-- A readable Codex home, usually `~/.codex` on macOS/Linux or `%USERPROFILE%\.codex` on Windows or at least one generated `usage-data.json`
-- Optional network access for Profile, WHAM dashboard, payment history, theme and pricing refreshes (make sure you're authenticated through the Codex CLI)
-
-## Quick start
-
-```pwsh
 bun usage generate --out ./usage
 ```
 
-Then open `usage/usage-report.html` or serve it with Bun while iterating :
+Open `usage/usage-report.html` in your browser. The tool looks for `CODEX_HOME` and the current user's `.codex` folder. If you're signed in through the Codex CLI, it can also collect account usage. You can start with a saved report, Platform export or credentials instead of a local Codex home.  
+To try the report with synthetic data or rebuild a shared report without network access, use `--no-api` with bundled pricing. Replace `./demo.json` with the file you want to open.
 
 ```pwsh
-bun usage/usage-report.html
+bun usage collect --usage-json ./demo.json --no-auto-discovery --no-history --no-api --pricing-source bundled --out ./output/demo-offline
 ```
 
-Bun serves the generated report at `http://localhost:3000/`
+Open `output/demo-offline/usage-report.html`. Use `generate` in place of `collect` if you also want standalone chart files. Use `--no-png` to generate SVG files without PNGs.  
+To update your checkout, pull the latest changes and run `bun install --frozen-lockfile` again.
 
-### Updates
+## Combine Codex usage
 
-This tool is regularly updated with new features, bug fixes & support for newer models. Simply pull the latest changes :
+Pass `--codex-home` once per `.codex` directory. `--codex-root` also accepts a parent directory containing `.codex`. The tool adds the auto-discovered homes and deduplicates equivalent paths and symlinks. Use `--no-auto-discovery` to use only the homes and export paths you supply.
 
 ```pwsh
-git pull
-bun install --frozen-lockfile
+bun usage generate --codex-home "C:\Users\EDM115\.codex" --codex-home "D:\Laptop\.codex" --out ./usage
 ```
 
-## Multiple Codex homes
-
-Pass multiple `.codex` folders to combine usage across desktops, laptops, WSL profiles and backups, adding local detail unavailable in backend totals
+Pass `--usage-json` once per saved report to merge it with other files or with local history. You only need to move the JSON between machines.
 
 ```pwsh
-bun usage generate --codex-home "C:\Users\EDM115\.codex" --codex-home "D:\Backups\Laptop\.codex" --codex-root "E:\OldMachines\DesktopProfile" --from 2026-01-01 --to 2026-06-30 --out ./usage
+bun usage generate --usage-json ./laptop/usage-data.json --usage-json ./desktop/usage-data.json --out ./usage
 ```
 
-The tool automatically checks `.codex` directly inside the current user's home directory on Windows, macOS and Linux, and includes `CODEX_HOME` when set. Existing automatic homes are added alongside explicit homes, roots and JSON inputs, other user profiles and nested directories are not scanned. Equivalent paths and symlinks to the same directory are included once, with explicit inputs taking precedence. Use `--no-auto-discovery` to disable both automatic checks while keeping explicit inputs  
-`--codex-home` accepts a `.codex` directory. `--codex-root` accepts either a `.codex` directory or a parent directory that contains one  
-Each home resolves its own credentials. Profile, WHAM and payment APIs run once per distinct ChatGPT account, while multiple homes for the same account contribute local enrichment without duplicating backend totals. Requests keep their account headers and thread queries separate, and live progress includes the home name when several accounts are active. Generated JSON retains opaque account scopes so later merges sum different accounts and deduplicate snapshots from the same account. Plan-limit percentages remain separate for each account  
-Payment caches remain separate per account, keep their original fetch timestamps and use the existing seven-day freshness and subscription-renewal rules. Imported histories must record a matching account scope to establish cache freshness, an older unscoped JSON can contribute historical invoices but cannot replace a current API fetch merely because its home path matches. Monthly `--payments-json` overrides apply once to the combined report. Legacy profile and WHAM records can be associated with an account when their source homes map uniquely to one known account, that migration assumes the home's historical ownership remained stable. Unknown or conflicting ownership uses historical fallback coverage and reports a diagnostic
+- **Usage totals** : The default `hybrid` mode uses the Codex Profile API for account totals when available. It reads local rollouts (`.jsonl`/`.jsonl.zst`) and SQLite records for model, token and session detail. Dashboard analytics (WHAM) adds usage attribution, cloud task metadata, plan limits, messages and tool activity. Use `--source local` for local totals or `--source backend` to skip local parsing.
+- **Accounts and overlap** : Several homes can enrich the same account without duplicating its backend totals. The report keeps plan limits per account. Portable files carry opaque account scopes and event identities for later merges. Legacy aggregate-only inputs can trigger an overlap warning when exact deduplication is unavailable.
+- **Saved history** : A run reuses `usage-data.json` in its output directory, including dated account buckets the API no longer returns and earlier credit readings. Use `--no-history` to start fresh. Keep a copy of that file when moving to a new output directory.
+- **Dates and timezones** : `--from` and `--to` are inclusive and also work with portable inputs that contain event-level data. Saved daily buckets retain their original timezone. All merged files and any explicit `--timezone` must agree. Local collection defaults to `Europe/Paris`.
 
-### Authentication
+### Sign in or supply credentials
 
-Credential resolution follows Codex's `cli_auth_credentials_store` setting : `file` reads the home's `auth.json`, `keyring` reads the selected OS store, `auto` tries the OS store before falling back to the file and `ephemeral` credentials belong to the running Codex process and cannot be retrieved by this tool. The default is `file`. Local managed settings, system requirements and forced macOS preferences take precedence over home settings, cloud-delivered requirements are not loaded  
-Direct keyring storage uses macOS Keychain, Secret Service through `secret-tool` on Linux/BSD or Windows Credential Manager through PowerShell. Codex's `secret_auth_storage` feature instead uses the encrypted `secrets/codex_auth.age` file and its OS-stored passphrase, selected-profile feature settings are respected. Credentials are read in memory without refreshing tokens, changing stores or writing decrypted files. `--no-api` skips OS credential-store lookups  
-Stored API-key logins and Codex's `CODEX_API_KEY` authentication override are recognized. `OPENAI_API_KEY` by itself does not replace stored ChatGPT authentication, matching Codex's auth-manager resolution. API-key-only runs use local history automatically and skip ChatGPT profile, WHAM and payment endpoints, no `--no-api` flag is required. Their token and cost reports use recorded local usage and the pricing table, and do not fetch API-platform usage or invoices. Mixed reports add API-key local usage to ChatGPT backend totals. API keys, access tokens, refresh tokens and raw account IDs are excluded from generated authentication metadata  
-When several homes have credentials for the same account, the resolver prefers an unexpired token and a newer recorded refresh, retaining alternative credentials for retries after HTTP 401. A failed account remains visible through diagnostics while available accounts and local history can still be reported
+The tool follows the Codex credential-store setting for each home. The default `file` store reads `auth.json`. `keyring` uses the OS store and `auto` falls back to the file when needed. The tool also supports Codex's encrypted `secret_auth_storage`. Ephemeral credentials stay in the running Codex process. Use `--no-api` to skip live account and Platform requests and OS credential lookups.  
+For multiple ChatGPT accounts or API keys, put credentials in the working directory's `.env`. Use unsuffixed names for a single credential or add distinct suffixes such as `_PERSONAL` and `_STUDIO`. A shell variable overrides the matching `.env` variable.
 
-## Share and combine generated JSON
+```dotenv
+OPENAI_ADMIN_KEY_STUDIO=your-admin-key
+OPENAI_API_KEY_PROJECT=your-platform-api-key
+CODEX_API_KEY_WORK=your-codex-api-key
+CODEX_AUTH_HOME_WORK='C:/Users/you/.codex-work'
 
-`--usage-json` accepts a previous run's `usage-data.json`, can be repeated and can be combined with explicit Codex homes or roots. Only this portable file needs to move between machines. Generation also merges event identities and dated WHAM buckets from an existing `--out/usage-data.json` before replacing it, preserving API history no longer returned. `--no-history` ignores that saved output. Back it up before moving the output directory or changing sources : retaining historical API buckets requires the previous JSON
+CODEX_ACCESS_TOKEN_PERSONAL=your-chatgpt-access-token
+CODEX_ACCOUNT_ID_PERSONAL=your-chatgpt-account-id
+CODEX_AUTH_JSON_TEAM='{"tokens":{"access_token":"your-team-access-token","account_id":"your-team-account-id"}}'
+```
 
-Rebuild every JSON, CSV, SVG, PNG and HTML artifact from one shared dataset :
+For ChatGPT, use `CODEX_AUTH_JSON` with one line of `auth.json` or pair `CODEX_ACCESS_TOKEN` with `CODEX_ACCOUNT_ID` using the same suffix. Payments require the account ID. An account can collect data without a local home. Use the matching `CODEX_AUTH_HOME` to associate a credential with a home you've selected or the tool has discovered. Codex API-key logins contribute local usage and can collect Platform data.
+
+## OpenAI Platform analytics
+
+### Collect or import usage and costs
+
+Configured `OPENAI_ADMIN_KEY`, `CODEX_API_KEY` and `OPENAI_API_KEY` values enable live Platform collection, including suffixed names. The tool processes the key types in that order and collects data once per distinct key. An Admin key uses the public Organization Usage and Costs APIs. Use `--platform-analytics` to include saved Codex API-key logins or `--no-platform-analytics` to keep imports and skip live Platform requests. [Organization Usage API reference](https://developers.openai.com/api/reference/cli/resources/admin/subresources/organization/subresources/usage)
 
 ```pwsh
-bun usage generate --usage-json "D:\Shared\usage-data.json" --no-auto-discovery --out ./usage
+bun usage generate --platform-analytics --from 2026-11-01 --to 2026-11-30 --out ./usage
 ```
 
-Combine several shared datasets with this machine's local Codex history :
+By default, live collection starts one calendar year before the requested end date or before today in UTC if you omit `--to`. The tool fetches daily Costs and minute-level Activity in the range each endpoint supports. **Export coverage** shows gaps and provisional days. A per-key cache reuses completed days and refreshes the current UTC day.  
+For **Hosted Containers**, use a signed-in browser. In API Platform, go to **Analytics → Organization analytics → Export → Activity → Hosted Containers**, choose JSON and keep the original filename. Use the same export workflow for the other Activity and Costs files you want to import. [Platform usage dashboard guide](https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs)  
+The tool looks for recognized export filenames in the working directory and the output directory, including a `platform-exports` subdirectory of either. Use repeatable `--platform-json` for other paths. Both `--no-api` and `--no-platform-analytics` keep imports enabled.
 
 ```pwsh
-bun usage generate --usage-json "D:\Laptop\usage-data.json" --usage-json "D:\Workstation\usage-data.json" --out ./usage
+bun usage collect --no-auto-discovery --no-api --pricing-source bundled --platform-json ./completions_usage_2026-11-01_2026-11-01.json --platform-json ./cost_2026-11-01_2026-11-30.json --out ./output/platform
 ```
 
-`--usage-json` keeps automatic home discovery enabled, add `--no-auto-discovery` to rebuild only the supplied JSON or explicit homes. Current portable files deduplicate local events and sources by event identity. WHAM daily buckets merge by UTC date, with the newest fetched snapshot winning overlaps, plan periods merge by period ID and top chats by thread ID. Aggregate totals are rebuilt from dated buckets to avoid counting the same account per machine  
-Legacy aggregate-only JSON is accepted and migrated in memory without rewriting the source. Exact event overlap cannot be recovered. If source manifests overlap, the later aggregate is skipped and `legacyOverlaps` appears in JSON, CLI warnings and HTML  
-Version-2 files upgrade in memory to version 4 with an unavailable payment block, sources are never rewritten. Since version 3, API payment facts contain only a SHA-256 transaction fingerprint, month, USD amount, payment day and subscription marker when available. The original payment-fetch timestamp is preserved across report regeneration. Fingerprints deduplicate invoices across inputs, distinct paid transactions in a month are summed. Imported monthly overrides use first-input precedence. Current `--payments-json` values override all imported values for that month, including an explicit zero  
-Portable JSON retains its timezone because daily buckets are already computed. All combined files and any explicit `--timezone` must match. Active pricing reprices each daily model/service-tier breakdown using that date's alias, default model and effective price before rebuilding multi-day totals. When every portable input has event-level data, `--from` and `--to` filter dated local events, daily WHAM buckets, tool activity, top chats with known update dates and overlapping plan periods in generated JSON. Aggregate-only legacy inputs cannot be reliably re-filtered  
-Rollout `.jsonl` and compressed `.jsonl.zst` files are streamed, zstd archives are decoded in memory without creating decompressed files. Parsed event manifests are cached in the gitignored `.cache/codex-usage-tool` directory using versioned file-state keys. Unchanged files reuse the cache, size or modification-time changes, including growing active transcripts, trigger a full re-read. Cached parse diagnostics are replayed so warm scans still disclose partial coverage. Replaced or removed rollout files are pruned from the current cache on all platforms. Major tool versions can change the cache versionning, check for older versions from time to time to free up space
+Import exports from one organization per run. Export files lack a credential scope. They augment the sole known scope when there is one or appear as a separate source when several scopes exist.
 
-## Interactive ranges, composition & ROI
+### Read the Platform charts
 
-### Date ranges and counts
+In **API Platform**, switch between capability activity, models, service tiers, API sources, cache hit rates, billed costs and coverage. Use **Platform credential source** to switch between keys when several sources have results. The first source with usable data feeds the combined overview. Other sources stay in the Platform views because several keys can see the same traffic.  
+The combined overview can include attributable Completions, Embeddings and Moderations tokens and billed USD. It keeps dates with possible Codex API-key overlap in the dedicated Platform views. Platform records use UTC dates and Codex rollouts use the report timezone. Hover the combined trend to see the Codex estimate and billed Platform charges as separate amounts.  
+Platform chart hovers estimate charges where the usage counters support it. They show the pricing basis and identify missing inputs. Complimentary tokens can show an estimated catalog value alongside their zero charge. For billed amounts, use **Platform costs** or `platform-costs.csv`. The CSV keeps signed adjustments and full numeric precision, while HTML shows monetary amounts to two decimal places. Additional sources use `platform-source-N-costs.csv` and `platform-source-N-*` chart filenames in selector order.
 
-The report opens on 30 days ending at the newest Codex daily entry, not the browser date. The 7d/30d/90d presets use that anchor regardless of payment dates, their calendar starts are not clamped  
-All time spans the earlier of the first Codex day or oldest payment month's first day through the later of the last Codex day or newest payment month's last day. Exact usage-day coverage and month-precision payment coverage are shown separately  
-Click either range boundary to open an unbounded native calendar. Manual edits select Custom and can extend beyond the discovered horizon. All interactive charts, tooltips, breakdowns and downloads share the selected range  
-Exact counts toggles integer counts in tooltips and visible rows between abbreviated and grouped exact values. Money, percentages, fractional credits and dates retain their formats
+## Explore the report
 
-### Token composition
+The report starts with a 30-day view ending at the latest covered usage date. Choose **7d**, **30d**, **90d**, **All time** or enter custom dates. All time spans usage, recorded credit readings and local audits, plus months with payments. **Exact counts** expands abbreviated counts without changing currency or percentage formats.
+- **Usage breakdown** : See tokens by model, service tier, surface and reasoning effort. Input details distinguish cached and uncached tokens. Output details show visible and reasoning tokens where recorded. The report retains unattributed tokens and marks missing details as unknown. Hover a model for recorded turn outcomes, wall time and time to first token. Effort, mode and access-program bars show timing for their own groups.
+- **Token speed** : Compare assistant-message speed with whole-turn output rate, which includes tool and wait time. Hovers show how many samples support each period. Unmeasured periods stay blank.
+- **Tool activity and delegation** : In **Tool activity**, select **Local tool calls** for outcomes and wait times. Overlapping tool calls count once toward turn time. **Delegation** shows root and descendant token usage and the number of direct children per active root.
+- **Plan usage history** : See recorded account allowance, local headroom by reset window, context pressure, compactions and credit balances. Available plan periods, including five-hour and weekly windows, depend on the account. Headroom shows the allowance left at the highest recorded usage in each window.
+- **Daily intensity** : Switch the local activity heatmap between weekday-and-hour, calendar-week and running weekly views. The local summary shows the token share of the busiest 10% of chats.
 
-Usage Breakdown shows Token composition (local input, local output, unknown), Input details (cached/uncached) and Output details (visible/reasoning). Unknown tokens are never assigned invented components : the tooltip separates backend-only tokens from residuals between local total and local input plus output. Malformed cached or reasoning subset counters are clamped and disclosed to prevent negative segments
+HTML and chart exports use the first available Codex config if it specifies a usable palette or bundled theme name (the fallback is **EDM115**, a theme of my own). Set `--theme` when generating a report or switch themes in the HTML report.
 
-### Return on investment
+### Credit balances
 
-ROI compares the full payments recorded inside the selected date range with estimated API-equivalent usage value for those dates. Month-only payments use the first day of the month. Monthly overrides retain recorded dates when they match the existing total or replace payments on a single recorded day. A replacement total without a single date uses the first day of the month
+A signed-in ChatGPT account can contribute a Codex balance in credits. Each run carries the readings forward from the output JSON or a supplied snapshot. For API Platform or Daybreak, use `--credit-balances-json <path>` to import dated USD readings. Keep the same label for each wallet over time. Use a day (`YYYY-MM-DD`) or a UTC ISO timestamp.
 
-- `Value coverage = estimated API value / amount paid * 100`
-- `ROI = (estimated API value - amount paid) / amount paid * 100`
-- Both are `N/A` when selected spend is zero.
-- Payment-only months before Codex usage remain in All time, with their spend, zero API value and `-100%` ROI.
-
-The comparison uses cent-rounded amounts : green (`#50fa7b`) when API value exceeds spend, red (`#ff5555`) when spend exceeds value and yellow (`#f1fa8c`) at break-even. Smooth red spend and green API-value curves use the left money axis, a smooth yellow conventional-ROI curve uses the right percentage axis. Zero-spend months leave gaps in the ROI curve. Missing payment evidence shows as unavailable, not zero, partial API history retains a warning. SVG/PNG exports include the selected range, all three curves and both axes
-
-## Commands
-
-```text
-generate   Collect data and write HTML, SVG, PNG, JSON and CSV outputs
-collect    Collect data and write usage-data.json, usage-report.html and cost-estimate.csv only
-help       Show CLI help (default)
+```json
+[
+  { "wallet": "api-platform", "label": "Personal organization", "observedAt": "2026-12-01", "balance": 32.5 },
+  { "wallet": "daybreak", "label": "Trial grant", "observedAt": "2026-12-01", "balance": 500 }
+]
 ```
 
-## Options
+For OpenAI Platform, record the remaining amount from [Billing overview](https://platform.openai.com/settings/organization/billing/overview) or a specific grant from [Credit grants](https://platform.openai.com/settings/organization/billing/credit-grants). For Daybreak, use the remaining balance shown for the grant or funding account.
 
-```text
---codex-home <path>                        Add a .codex directory, repeatable
---codex-root <path>                        Add a parent directory containing .codex, repeatable
---usage-json <path>                        Add a generated usage-data.json, repeatable
---no-auto-discovery                        Skip automatic CODEX_HOME and current-user .codex discovery
---no-history                               Ignore an existing --out/usage-data.json instead of merging its history
---out <path>                               Output directory (default : outputs/codex-usage)
---from YYYY-MM-DD                          Inclusive date filter, unavailable with --usage-json
---to YYYY-MM-DD                            Inclusive date filter, unavailable with --usage-json
---timezone <tz>                            IANA timezone for local rollouts (default : Europe/Paris), JSON keeps its timezone
---source hybrid|backend|local              Default : hybrid, backend totals plus local enrichment
---profile-json <path>                      Use a saved /profiles/me JSON response instead of calling the API
---analytics-json <path>                    Use saved WHAM analytics JSON instead of calling the dashboard APIs
---sections <list>                          Comma-separated report sections (default : all), ex feature,turn or all,-chats
---refresh-payments                         Bypass the seven-day payment history cache
---payments-json <path>                     Override monthly USD spend with a {"YYYY-MM": amount} root object
---no-api                                   Do not call Profile, WHAM or payment APIs, explicit JSON files still load
---base-url <url>                           Backend base URL (default : https://chatgpt.com/backend-api)
---pricing-source openai|bundled|models.dev Default : OpenAI current pricing plus bundled effective-dated history
---pricing-json <path>                      Use flat current-date or effective-dated custom pricing JSON
---estimate-model <model>                   Explicit override for missing models, otherwise infer the historical primary
---no-png                                   Skip static PNG export and write SVG/HTML/JSON/CSV only
---silent                                   Hide action lines, file count and warnings, keep the progress bar and token summary
---theme <theme>                            Default : EDM115, can also be "config" for your `config.toml` one or any of the built-in Codex themes
---help                                     Show help
+### Subscription ROI and estimated costs
+
+**Return on investment** compares recorded Codex payments with the API-equivalent value of Codex usage in the same date range. Each payment counts in full on its recorded date. Month-only payments use the first day of the month. Platform charges appear in the API Platform views and combined trend. ROI and `cost-estimate.csv` use Codex data.
+- `Value coverage = estimated API value / amount paid × 100`.
+- `ROI = (estimated API value - amount paid) / amount paid × 100`.
+- Both show `N/A` when selected spend is zero. Missing payment evidence appears as unavailable. All time includes months with payments and no recorded Codex usage.
+
+ChatGPT payment history can include subscriptions, manual credit purchases and automatic reloads. Use `--payments-json` to override a month's USD total with a JSON object such as `{"2026-06":24,"2026-07":119.87}`. An override keeps the recorded payment dates when it matches the total, uses the single recorded day if there is one and otherwise uses the first day. Use `--refresh-payments` to bypass the payment cache after a purchase or plan change. The cache lasts up to seven days.  
+Codex costs use model and service-tier rates effective on the usage date. For missing model attribution, the tool uses the historical primary Codex model unless you pass `--estimate-model`. By default it checks current OpenAI prices and keeps a bundled price history. Use `--pricing-source bundled` for local-only pricing, `--pricing-source models.dev` for that catalog or `--pricing-json` for custom rates. Cache savings show the estimated difference between uncached and cached input rates. Local rollouts do not provide the cache-write counts needed to estimate those charges.
+
+## CLI reference
+
+| Command | What it does |
+| --- | --- |
+| `bun usage generate` | Collect usage and write the HTML report, JSON, CSVs and available SVG and PNG charts. |
+| `bun usage collect` | Collect usage and write the HTML report, JSON and CSVs. Use this when you only need the interactive report and data files. |
+| `bun usage help` | Show the CLI options, section names and examples. `bun usage`, `bun usage --help` and `bun usage -h` also show help. |
+
+The default output directory is `outputs/codex-usage`. Set `--out` to write the report elsewhere.
+
+<details>
+<summary>All CLI options</summary>
+
+| Option | What it does |
+| --- | --- |
+| `--codex-home <path>` | Add a `.codex` directory. Repeat for multiple homes. |
+| `--codex-root <path>` | Add a `.codex` directory or its parent. Repeat for multiple roots. |
+| `--usage-json <path>` | Merge a saved `usage-data.json`. Repeat for multiple files. |
+| `--no-auto-discovery` | Skip automatic discovery of Codex homes and Platform exports. |
+| `--no-history` | Skip the `usage-data.json` already in the output directory. |
+| `--source <mode>` | Select `hybrid` (default), `backend` or `local` usage totals. |
+| `--profile-json <path>` | Use a saved Codex Profile response. |
+| `--analytics-json <path>` | Use a saved WHAM dashboard analytics response. |
+| `--payments-json <path>` | Override monthly payments with a `{"YYYY-MM": amount}` JSON object in USD. |
+| `--refresh-payments` | Bypass the payment history cache. |
+| `--credit-balances-json <path>` | Import dated OpenAI Platform or Daybreak credit balances in USD. |
+| `--platform-analytics` | Enable live Platform collection and include saved Codex API-key logins. |
+| `--no-platform-analytics` | Skip live Platform requests. Saved exports still load. |
+| `--platform-json <path>` | Import a Platform Activity or Costs export. Repeat for multiple files. |
+| `--no-api` | Skip live Profile, WHAM, payment and Platform requests. Use `--pricing-source bundled` for offline pricing. |
+| `--base-url <url>` | Set the Codex backend URL. Defaults to `https://chatgpt.com/backend-api`. |
+| `--from YYYY-MM-DD` | Set the inclusive start date. Portable inputs need event-level data. |
+| `--to YYYY-MM-DD` | Set the inclusive end date. Portable inputs need event-level data. |
+| `--timezone <tz>` | Set the IANA timezone for local dates. Local collection defaults to `Europe/Paris`. |
+| `--pricing-source <source>` | Use `openai` (default), `models.dev` or `bundled` pricing. |
+| `--pricing-json <path>` | Use a custom current-date or effective-dated pricing file. |
+| `--estimate-model <model>` | Set the model used to price tokens with missing model attribution. |
+| `--out <path>` | Set the output directory. |
+| `--sections <list>` | Choose report sections and chart exports. Defaults to `all`. |
+| `--no-png` | Skip standalone PNG exports. |
+| `--theme <theme>` | Use `config`, `EDM115` or a bundled Codex theme name. Defaults to the config theme when available. |
+| `--silent` | Hide action lines, file counts and warnings. Keep progress and the token summary. |
+| `--help`, `-h` | Show CLI help. |
+
+</details>
+
+### Report sections
+
+Pass comma-separated names to `--sections` to choose what goes into the HTML and standalone chart exports. The tool applies names in order. `all` selects every section. Prefix a name with `-` to exclude it. A leading exclusion starts from `all`.
+
+| Area | Section names |
+| --- | --- |
+| Overview and trends | `summary`, `intensity`, `trend`, `speed`, `roi` |
+| API Platform | `platform` |
+| Local audits | `activity`, `turn-timing`, `tools-local`, `context`, `delegation`, `headroom` |
+| Usage breakdown | `models`, `surfaces`, `skills`, `thinking`, `mode`, `cyber`, `token`, `input`, `output`, `details` |
+| Usage history | `feature`, `history-model`, `history-surface`, `turn` |
+| Tool activity | `tool-plugins`, `tool-skills` |
+| Plan history | `credits`, `limits-feature`, `limits-model`, `limits-surface`, `limits-turn` |
+| Messages | `messages-model`, `messages-surface` |
+| Chats and cloud tasks | `chats`, `cloud` |
+
+Use a group name to select or exclude several sections at once. Selecting `turn-timing` also enables `models` so the model bars can show timing on hover.
+
+| Group | Sections it controls |
+| --- | --- |
+| `breakdown` | `models`, `surfaces`, `skills`, `thinking`, `mode`, `cyber`, `token`, `input`, `output`, `turn-timing` |
+| `heatmap` | `intensity`, `activity` |
+| `messages` | `messages-model`, `messages-surface` |
+| `models` | `models`, `history-model`, `turn-timing` |
+| `plan-usage` | `limits-feature`, `limits-model`, `limits-surface`, `limits-turn`, `context`, `headroom`, `credits` |
+| `skills` | `skills`, `tool-plugins`, `tool-skills` |
+| `surfaces` | `surfaces`, `history-surface` |
+| `tool-activity` | `tool-plugins`, `tool-skills`, `tools-local` |
+| `usage-history` | `feature`, `history-model`, `history-surface`, `turn` |
+
+```pwsh
+bun usage generate --sections summary,intensity,trend,platform --out ./output/overview
+bun usage collect --sections all,-chats,-cloud --out ./output/share
 ```
 
-## Output files
-
-```text
-usage-report.html                              Interactive offline report
-usage-data.json                                Normalized report dataset
-cost-estimate.csv                              Daily token and estimated-cost table
-heatmap-{daily,weekly,cumulative}.{svg,png}    Daily/weekly/cumulative token intensity heatmap
-{area,bar}-{daily,weekly,cumulative}.{svg,png} Daily/weekly/cumulative token and estimated API cost trend chart
-usage-{feature,models,surfaces,turn}.{svg,png} Daily attributed usage charts when account data is available
-{plugin,skill}-activity.{svg,png}              Daily account tool activity charts when available
-messages-{model,surface}.{svg,png}             Daily account message charts when available
-```
-
-PNG export uses `@resvg/resvg-js` for static files. If the native renderer is unavailable, SVG and HTML outputs are still written
-
-## Authentication and privacy
-
-Live API calls read `auth.json` from the first configured Codex home and send the access token only in request headers. Payments also require `tokens.account_id`. JSON-only runs do not discover local auth to fetch payments, use `--payments-json` for offline spend comparisons. `--no-api` disables live payment fetching and payment-cache reads but still loads explicit payment files. Complete payment API histories are cached for seven days in `.cache/codex-usage-tool`, scoped by a hash of the base URL and account ID, only normalized transaction facts are stored, without auth or raw IDs. `--refresh-payments` forces a fresh history after a credit purchase or plan change. A newer complete payment history from an imported usage JSON can satisfy the same seven-day window, its original payment-fetch timestamp takes precedence over the report generation date. Older JSONs fall back to their generation date because they have no fetch timestamp. Known subscription payment days shorten the window at the next expected renewal (monthly by default, yearly when consecutive invoices establish that cadence), with month-end days clamped to the last day of shorter months. Legacy histories without payment days use the seven-day limit until a fresh API response supplies them. Failed or partial responses are not cached, and explicit monthly overrides are reapplied on each run. Payment and profile requests overlap local parsing, WHAM requests start after local source discovery and profile data provide the date range and chat metadata  
-Generated reports, JSON, CSV, SVG, PNG and logs exclude access tokens, account IDs, raw transaction IDs, invoice URLs, pagination cursors and query-bearing payment URLs. Credit purchases and automatic reloads use the same `/payments/transaction-history` billing table as subscriptions, `/wham/usage/credit-usage-events` tracks consumption rather than dollar payments. Accepted transactions must be paid, positive, integer-cent USD amounts with valid timestamps, portable output replaces transaction IDs with SHA-256 fingerprints. API failures produce bounded, normalized warnings and fall back to readable local data. Use `--profile-json`, `--analytics-json` and `--payments-json` for reproducible offline reports
-
-### Sections and chat data
-
-`--sections` accepts `all` and :
-
-```text
-summary,intensity,trend,roi,models,surfaces,cloud,skills,thinking,mode,cyber,token,input,output,details,feature,turn,chats,limits-feature,limits-model,limits-surface,limits-turn,messages-model,messages-surface
-```
-
-Values apply in order : `all,-chats` selects everything except Top chats, a leading exclusion starts from all. Excluded sections and their dedicated embedded data are removed from HTML, not hidden with CSS  
-Excluding `chats` also removes local chat metadata and per-chat usage from HTML and `usage-data.json`, both include chat titles by default. `cloud` controls cloud task data in portable JSON, though HTML no longer has a Cloud tasks card. Archival JSON can retain other personal metadata : review it separately before sharing  
-Top chats uses the 100 most recently updated local roots, including portable sources from other machines. Limit usage comes from the account API, without local token-to-limit conversion. The date selector filters chats by update date. Repeated `codex-auto-review` and `Untitled chat` rows are grouped with a chat count  
-`cyber` reads each rollout turn's `payload.cyber_access_program`, defaults missing/unknown values to `standard` and shows a breakdown only if the selected range includes Daybreak Blue or Daybreak Red usage
-
-### Account analytics
-
-Daily attribution, workspace messages, plugin activity and skill activity are fetched in consecutive windows of up to 120 days across the report horizon. The HTML date selector filters displayed days, `--from`/`--to` bound collection and portable JSON. Plugin/skill requests ask for up to 500 categories per day. Local plugin calls use recorded tool metadata or plugin instructions for attribution, MCP namespaces alone are left unresolved, with no connector allowlist. `[I/X]` tracks WHAM requests. Existing output JSON preserves dated buckets no longer returned by the API  
-Plan usage history reads `used_basis_points` and category `basis_points` from `/wham/usage/plan_limit_history?days=30`, dividing by 100 for display. Live checks found only `days=7` and `days=30` accepted, both returned three weekly periods for the tested Plus account. Available periods, including five-hour periods, depend on the account/API. Turn-start rows cover Tasks only and may not sum to the full-period percentage  
-The daily total-usage API labels attribution values `units: "percent"`. These determine relative day heights, legend shares divide each category by that day's attribution total. They are not treated as plan-limit percentages. Messages use the analytics API's daily `turns` counts
-
-## Themes
-
-HTML and images use the first selected Codex home's configuration. Explicit desktop colors take priority. For name-only themes, the tool tries upstream `openai/codex` definitions, then bundled palettes for common Codex themes
+By default, reports can include chat titles and other session metadata. Excluding `chats` removes the Top chats section from HTML and chat metadata from the portable output. Excluding `cloud` drops cloud task records from the portable output. Review generated files before sharing. They omit raw credentials, account IDs, payment transaction IDs and invoice URLs.  
+For offline runs, `--profile-json` and `--analytics-json` can supply saved account responses alongside `--usage-json`, `--platform-json` and `--payments-json`. The `--no-api` flag controls account and Platform requests. Add `--pricing-source bundled` to skip network pricing lookups.
 
 ## Development
 
-For pricing-cache refreshes, see [the pricing maintenance guide](./PRICING-MAINTENANCE.md). It maps model entries, aliases, effective dates, parser formats, report colors, generated fixtures and validation to their files  
-Root [`demo.json`](./demo.json) is a deterministic, fully synthetic dataset covering local usage, cloud analytics, plan limits, top chats, tool activity, messages, capability, source, cache, attribution, payment and ROI views without user data. Refresh the tracked fixture after report-schema changes :
+The tracked [demo.json](./demo.json) contains synthetic Codex and Platform usage, payments, credit balances and local audit data. Refresh it with `bun run demo` after report schema changes. Run `bun run demo:report` to regenerate the fixture and load it back into `output/demo/usage-report.html`.  
+Run `bun run demo:image` to update `demo.png`. It uses Google Chrome to capture four themes at 1920 × 1080 and saves the source screenshots in `output/demo-capture/`. Set `DEMO_CHROME_PATH` if Chrome is outside its usual location.  
+Run `bun run demo:previews` to regenerate the PNGs and gallery under `docs/preview/`. The script opens the synthetic report in headless Chrome and captures the overview and each full card, including every available card dropdown choice. It uses EDM115, Daily, All time and Auto chart with exact counts off. The gallery also includes shorter views of the Usage breakdown split between rows.  
+Use `--range 7d`, `30d`, `90d` or `all` for a preset, or give both `--from` and `--to` for custom dates. Write alternate captures to a separate folder with `--out`. Run `bun run demo:previews --help` for the full list of switches.
 
 ```pwsh
-bun run demo
+bun run demo:previews --theme catppuccin-latte --mode weekly --chart area --from 2026-09-01 --to 2026-12-01 --exact-counts --out ./output/previews-weekly
 ```
-
-Generate a report from the serialized fixture :
-
-```pwsh
-bun run demo:report
-```
-
-This writes `output/demo/usage-report.html`, a self-contained report you can open, share or screenshot. `output/` is gitignored, keeping generated presentation files out of Git
 
 ```pwsh
 bun test
-bun typecheck
-bun usage generate --codex-home "C:\Users\EDM115\.codex" --out ./usage
+bun run typecheck
 ```
 
-Keep the HTML report self-contained. Cover renderer regressions with tests that extract and parse its executable script blocks
-
-## Notes on cost estimates
-
-Costs are best-effort operational estimates, not billing statements. Explicit local models resolve through their usage-date aliases. For missing models or backend-only tokens, the tool selects the newest model released by that date and eligible as the primary Codex model. `--estimate-model` overrides this inference  
-Bundled model definitions start on documented release dates, price periods last until the next period for that model  
-Live pricing supplements this history. A fetched rate that differs from the active bundled rate starts on the fetch date, preserving older prices for older usage. Effective-dated custom JSON uses `effectiveFrom` (`YYYY-MM-DD`), legacy flat rows start on the report's fetch date  
-Cached input, output, service tiers, long-context requests and backend-only tokens use the selected model's usage-date price. Cache savings measure the API-equivalent difference between uncached and cached-input prices for the same dated model/tier, not a subscription refund. Official OpenAI billing exports remain authoritative for accounting  
-The pricing catalog preserves default 30-minute cache-write rates and separate 12-hour rates starting October 20, 2026. Local usage has no cache-write counts or lifetime split, so cost estimates cannot include those charges. Removed model rows retain their last published prices and tiers for recorded usage, historical support does not imply current API availability. Endpoint-specific uplifts are not inferred without endpoint evidence
+Keep the HTML self-contained. For model rates, aliases and refresh checks, see the [pricing maintenance guide](./PRICING-MAINTENANCE.md).

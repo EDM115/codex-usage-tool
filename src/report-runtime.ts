@@ -1,4 +1,5 @@
 import type { DailyUsage, UsageTheme } from "./types";
+import type { CombinedUsageDay } from "./platform-combined";
 
 export type ReportRangePreset = "7d" | "30d" | "90d" | "all";
 export type ReportDateRange = { from: string; to: string };
@@ -13,6 +14,8 @@ type UsageTrendPoint = {
   unattributedTokens: number;
   cost: number;
   costPerMillion: number | null;
+  platformTokens?: number;
+  platformBilledUsd?: number;
 };
 
 export type TokenComposition = {
@@ -27,6 +30,10 @@ export type TokenComposition = {
   reasoningOutput: number;
   visibleOutput: number;
   reasoningCounterExcess: number;
+  platformTokens?: number;
+  cacheRate?: number | null;
+  unclassifiedInput?: number;
+  unclassifiedOutput?: number;
 };
 
 export type RoiStatus = "positive" | "negative" | "break-even";
@@ -124,6 +131,23 @@ export function sampleLabelIndexes(itemCount: number, maxLabels: number): number
   );
 }
 
+export function workspaceSurfaceName(raw: string): string {
+  const clean = raw.trim();
+  const name = clean.toUpperCase();
+  if (["CODEX_DESKTOP_APP", "CODEX_WORK_DESKTOP", "DESKTOP_APP"].includes(name))
+    return "Desktop App";
+  if (["CODEX_IDE_VSCODE", "IDE_VSCODE", "VSCODE"].includes(name)) return "VS Code";
+  if (["CODEX_SDK", "CODEX_SDK_TS", "SDK", "SDK_TS"].includes(name)) return "SDK";
+  if (["CODEX_WORK_WEB", "WORK_WEB"].includes(name)) return "Work Web";
+  if (["CODEX_WEB", "WEB"].includes(name)) return "Web";
+  if (["CODEX_CLI", "CLI"].includes(name)) return "CLI";
+  if (["CODEX_GITHUB", "GITHUB_CODE_REVIEW", "GITHUB"].includes(name)) return "GitHub Code Review";
+  if (["SERVICE_EXEC", "CODEX_SERVICE_EXEC", "CODEX_EXEC", "EXEC"].includes(name)) return "Exec";
+  if (["CODEX_WORK_MOBILE", "MOBILE"].includes(name)) return "Mobile";
+  if (["CODEX_UNKNOWN_DEFAULT", "UNKNOWN_DEFAULT", "UNKNOWN"].includes(name)) return "Unknown";
+  return !clean || name === "OTHER" ? "other" : clean;
+}
+
 export function mergeSurfaceRows(rows: SurfaceUsageRow[]): MergedSurfaceUsageRow[] {
   const number = (value: unknown): number => {
     const parsed = Number(value);
@@ -209,13 +233,20 @@ export function mergeSurfaceRows(rows: SurfaceUsageRow[]): MergedSurfaceUsageRow
     );
 }
 
-export function summarizeTokenComposition(days: DailyUsage[]): TokenComposition {
+export function summarizeTokenComposition(days: CombinedUsageDay[]): TokenComposition {
   let input = 0;
   let output = 0;
   let localTotal = 0;
   let backendOnly = 0;
   let cachedCounter = 0;
   let reasoningCounter = 0;
+  let platformTotal = 0;
+  let platformInput = 0;
+  let platformOutput = 0;
+  let platformCached = 0;
+  let platformCacheMeasured = 0;
+  let platformReasoning = 0;
+  let platformReasoningMeasured = 0;
 
   for (const day of days) {
     input += day.localTokens.inputTokens;
@@ -224,12 +255,21 @@ export function summarizeTokenComposition(days: DailyUsage[]): TokenComposition 
     backendOnly += day.unattributedTokens;
     cachedCounter += day.localTokens.cachedInputTokens;
     reasoningCounter += day.localTokens.reasoningOutputTokens;
+    if (day.platform) {
+      platformTotal += day.platform.breakdown.totalTokens;
+      platformInput += day.platform.breakdown.inputTokens;
+      platformOutput += day.platform.breakdown.outputTokens;
+      platformCached += day.platform.cachedInputTokensForRate;
+      platformCacheMeasured += day.platform.cacheRateInputTokens;
+      platformReasoning += day.platform.reasoningOutputTokensForRate;
+      platformReasoningMeasured += day.platform.reasoningMetricOutputTokens ?? 0;
+    }
   }
 
   const localResidual = Math.max(0, localTotal - input - output);
   const cachedInput = Math.min(input, cachedCounter);
   const reasoningOutput = Math.min(output, reasoningCounter);
-  return {
+  const composition: TokenComposition = {
     input,
     output,
     backendOnly,
@@ -241,6 +281,26 @@ export function summarizeTokenComposition(days: DailyUsage[]): TokenComposition 
     reasoningOutput,
     visibleOutput: Math.max(0, output - reasoningOutput),
     reasoningCounterExcess: Math.max(0, reasoningCounter - output),
+  };
+  if (!platformTotal && !platformInput && !platformOutput) return composition;
+  const totalCacheMeasured = input + platformCacheMeasured;
+  const combinedCached = cachedInput + platformCached;
+  return {
+    ...composition,
+    input: input + platformInput,
+    output: output + platformOutput,
+    unknown: composition.unknown + Math.max(0, platformTotal - platformInput - platformOutput),
+    cachedInput: combinedCached,
+    uncachedInput: Math.max(0, totalCacheMeasured - combinedCached),
+    reasoningOutput: reasoningOutput + platformReasoning,
+    visibleOutput: Math.max(
+      0,
+      output + platformReasoningMeasured - reasoningOutput - platformReasoning,
+    ),
+    platformTokens: platformTotal,
+    cacheRate: totalCacheMeasured > 0 ? (combinedCached / totalCacheMeasured) * 100 : null,
+    unclassifiedInput: Math.max(0, platformInput - platformCacheMeasured),
+    unclassifiedOutput: Math.max(0, platformOutput - platformReasoningMeasured),
   };
 }
 
@@ -326,9 +386,17 @@ export function roiCurveSegments(months: RoiMonthMetrics[]): RoiMonthMetrics[][]
   return segments;
 }
 
-export function buildUsageTrend(daily: DailyUsage[], mode: UsageTrendMode): UsageTrendPoint[] {
+export function buildUsageTrend(
+  daily: CombinedUsageDay[],
+  mode: UsageTrendMode,
+): UsageTrendPoint[] {
   const periods = new Map<string, Omit<UsageTrendPoint, "costPerMillion">>();
-  let cumulative = { tokens: 0, cost: 0, localTokens: 0, unattributedTokens: 0 };
+  let cumulative: Omit<UsageTrendPoint, "costPerMillion" | "label"> = {
+    tokens: 0,
+    cost: 0,
+    localTokens: 0,
+    unattributedTokens: 0,
+  };
 
   for (const day of daily) {
     let label = day.date;
@@ -337,20 +405,28 @@ export function buildUsageTrend(daily: DailyUsage[], mode: UsageTrendMode): Usag
       label = formatUtcDay(addUtcDays(date, 1 - (date.getUTCDay() || 7)));
     }
     const previous = mode === "cumulative" ? cumulative : periods.get(label);
-    const period = {
+    const period: Omit<UsageTrendPoint, "costPerMillion"> = {
       label,
       tokens: (previous?.tokens ?? 0) + day.totalTokens,
       cost: (previous?.cost ?? 0) + day.estimatedCostUsd,
       localTokens: (previous?.localTokens ?? 0) + day.localTokens.totalTokens,
       unattributedTokens: (previous?.unattributedTokens ?? 0) + day.unattributedTokens,
     };
+    if (day.platform || previous?.platformTokens !== undefined) {
+      period.platformTokens =
+        (previous?.platformTokens ?? 0) + (day.platform?.breakdown.totalTokens ?? 0);
+    }
+    if (day.platform?.billedCostUsd !== undefined || previous?.platformBilledUsd !== undefined) {
+      period.platformBilledUsd =
+        (previous?.platformBilledUsd ?? 0) + (day.platform?.billedCostUsd ?? 0);
+    }
     periods.set(label, period);
     cumulative = period;
   }
 
   return [...periods.values()].map((period) => ({
     ...period,
-    costPerMillion: period.tokens > 0 ? period.cost / period.tokens * 1_000_000 : null,
+    costPerMillion: period.tokens > 0 ? (period.cost / period.tokens) * 1_000_000 : null,
   }));
 }
 
@@ -363,78 +439,160 @@ export function renderUsageTrend(
   mode: UsageTrendMode,
   style: "bar" | "area",
   theme: UsageTheme,
-  format: { tokens: (value: number) => string; money: (value: number) => string; escape: (value: string) => string },
+  format: {
+    tokens: (value: number) => string;
+    money: (value: number) => string;
+    billedMoney?: (value: number) => string;
+    escape: (value: string) => string;
+  },
   interactive = false,
 ): string {
   const { width, height } = USAGE_TREND_SIZE;
-  const left = 102, right = width - 115, top = 46, baseline = height - 72;
-  const plotWidth = right - left, plotHeight = baseline - top;
+  const left = 102,
+    right = width - 115,
+    top = 46,
+    baseline = height - 72;
+  const plotWidth = right - left,
+    plotHeight = baseline - top;
   const { colors } = theme;
   const tokens = (value: number) => format.escape(format.tokens(value));
   const cost = (value: number) => formatTrendCost(value, format.money);
+  const billedCost = interactive ? (format.billedMoney ?? cost) : cost;
   const range = mode === "cumulative" ? series.slice(-1) : series;
   const totalTokens = range.reduce((total, point) => total + point.tokens, 0);
   const totalCost = range.reduce((total, point) => total + point.cost, 0);
   const rate = totalTokens > 0 ? totalCost / totalTokens : 0;
   const peakTokens = series.reduce((peak, point) => Math.max(peak, point.tokens), 1);
+  const minimumTokens = series.reduce((minimum, point) => Math.min(minimum, point.tokens), 0);
   const peakCost = series.reduce((peak, point) => Math.max(peak, point.cost), 0);
+  const minimumCost = series.reduce((minimum, point) => Math.min(minimum, point.cost), 0);
   // Equal heights mean the period matches the range's weighted cost per token
   const tokenMax = rate > 0 ? Math.max(peakTokens, peakCost / rate) : peakTokens;
   const costMax = rate > 0 ? tokenMax * rate : peakCost || 1;
+  const negativeRatio = Math.max(-minimumTokens / tokenMax, -minimumCost / costMax);
+  const positiveHeight = plotHeight / (1 + negativeRatio);
+  const zero = top + positiveHeight;
+  const combinedCost = series.some((point) => point.platformBilledUsd !== undefined);
+  const costLegend = combinedCost
+    ? interactive
+      ? "Combined cost (USD)"
+      : "Codex estimate + Platform billed USD"
+    : "Estimated API cost (USD)";
+  const costLegendOffset = combinedCost ? (interactive ? 166 : 270) : 188;
   const modeLabel = { daily: "Daily", weekly: "Weekly", cumulative: "Cumulative" }[mode];
-  const note = rate > 0 ? `Cost above tokens means a higher cost per token than the range average (${cost(rate * 1_000_000)} per 1M tokens)` : "";
+  const note =
+    rate > 0
+      ? `Cost above tokens means a higher cost per token than the range average (${cost(rate * 1_000_000)} per 1M tokens)`
+      : "";
   const dash = "6 4";
   const step = plotWidth / Math.max(1, series.length);
   const barWidth = step * 0.78;
   const points = series.map((point, index) => ({
     ...point,
-    x: style === "bar" ? left + (index + 0.5) * step : series.length === 1 ? (left + right) / 2 : left + index * plotWidth / (series.length - 1),
-    y: baseline - point.tokens / tokenMax * plotHeight,
-    costY: baseline - point.cost / costMax * plotHeight,
+    x:
+      style === "bar"
+        ? left + (index + 0.5) * step
+        : series.length === 1
+          ? (left + right) / 2
+          : left + (index * plotWidth) / (series.length - 1),
+    y: zero - (point.tokens / tokenMax) * positiveHeight,
+    costY: zero - (point.cost / costMax) * positiveHeight,
   }));
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((fraction) => {
-    const y = baseline - fraction * plotHeight;
-    return `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="${colors.line}"/><text class="axis" x="${left - 9}" y="${y + 4}" text-anchor="end">${tokens(tokenMax * fraction)}</text><text class="axis" x="${right + 9}" y="${y + 4}">${format.escape(cost(costMax * fraction))}</text>`;
-  }).join("");
+  const ticks = [0, 0.25, 0.5, 0.75, 1]
+    .map((fraction) => {
+      const y = zero - fraction * positiveHeight;
+      return `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="${colors.line}"/><text class="axis" x="${left - 9}" y="${y + 4}" text-anchor="end">${tokens(tokenMax * fraction)}</text><text class="axis" x="${right + 9}" y="${y + 4}">${format.escape(cost(costMax * fraction))}</text>`;
+    })
+    .join("");
+  const negativeTick =
+    negativeRatio > 0
+      ? `<line x1="${left}" x2="${right}" y1="${baseline}" y2="${baseline}" stroke="${colors.line}"/><text class="axis" x="${left - 9}" y="${baseline + 4}" text-anchor="end">${tokens(-tokenMax * negativeRatio)}</text><text class="axis" x="${right + 9}" y="${baseline + 4}">${format.escape(cost(-costMax * negativeRatio))}</text>`
+      : "";
 
   const costPoints = points.map(({ x, costY }) => ({ x, y: costY }));
   const tokenCurve = style === "area" ? smoothCurveCommands(points, true) : "";
-  const costCurve = style === "area" ? smoothCurveCommands(costPoints, true) : costPoints.slice(1).map(({ x, y }) => ` L ${x} ${y}`).join("");
-  const first = points[0], last = points.at(-1);
-  const tokenMarks = style === "bar"
-    ? points.map(({ x, y }) => `<rect class="bar" x="${x - barWidth / 2}" y="${y}" width="${barWidth}" height="${baseline - y}"/>`).join("")
-    : first && last
-      ? `<path class="area" d="M ${first.x} ${baseline} L ${first.x} ${first.y}${tokenCurve} L ${last.x} ${baseline} Z" opacity="0.22"/><path class="line" d="M ${first.x} ${first.y}${tokenCurve}" fill="none" stroke="${colors.accent}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${points.length === 1 ? `<circle cx="${first.x}" cy="${first.y}" r="5"/>` : ""}`
-      : "";
-  const costPath = first ? `<path class="trend-cost-line" d="M ${first.x} ${first.costY}${costCurve}" fill="none" stroke="${colors.text}" stroke-width="2.5" stroke-dasharray="${dash}"/>` : "";
+  const costCurve =
+    style === "area"
+      ? smoothCurveCommands(costPoints, true)
+      : costPoints
+          .slice(1)
+          .map(({ x, y }) => ` L ${x} ${y}`)
+          .join("");
+  const first = points[0],
+    last = points.at(-1);
+  const tokenMarks =
+    style === "bar"
+      ? points
+          .map(
+            ({ x, y }) =>
+              `<rect class="bar" x="${x - barWidth / 2}" y="${Math.min(zero, y)}" width="${barWidth}" height="${Math.abs(zero - y)}"/>`,
+          )
+          .join("")
+      : first && last
+        ? `<path class="area" d="M ${first.x} ${zero} L ${first.x} ${first.y}${tokenCurve} L ${last.x} ${zero} Z" opacity="0.22"/><path class="line" d="M ${first.x} ${first.y}${tokenCurve}" fill="none" stroke="${colors.accent}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${points.length === 1 ? `<circle cx="${first.x}" cy="${first.y}" r="5"/>` : ""}`
+        : "";
+  const costPath = first
+    ? `<path class="trend-cost-line" d="M ${first.x} ${first.costY}${costCurve}" fill="none" stroke="${colors.text}" stroke-width="2.5" stroke-dasharray="${dash}"/>`
+    : "";
   const details = points.map((point) => {
     const label = mode === "weekly" ? `Week of ${point.label}` : point.label;
-    const detail = [label, `Total : ${format.tokens(point.tokens)} tokens`, `Local : ${format.tokens(point.localTokens)} tokens`, `Backend-only : ${format.tokens(point.unattributedTokens)} tokens`, `Estimated API cost : ${cost(point.cost)}`];
-    if (point.costPerMillion !== null) detail.push(`Effective cost : ${cost(point.costPerMillion)} per 1M tokens`);
+    const detail = [
+      label,
+      `Total : ${format.tokens(point.tokens)} tokens`,
+      `Local : ${format.tokens(point.localTokens)} tokens`,
+      `Backend-only : ${format.tokens(point.unattributedTokens)} tokens`,
+    ];
+    if (point.platformTokens)
+      detail.push(`API Platform : ${format.tokens(point.platformTokens)} tokens`);
+    if (combinedCost) {
+      detail.push(`Codex estimated cost : ${cost(point.cost - (point.platformBilledUsd ?? 0))}`);
+      if (point.platformBilledUsd !== undefined)
+        detail.push(`Platform billed : ${billedCost(point.platformBilledUsd)}`);
+      detail.push(`Combined cost : ${cost(point.cost)}`);
+    } else detail.push(`Estimated API cost : ${cost(point.cost)}`);
+    if (point.costPerMillion !== null)
+      detail.push(`Effective cost : ${cost(point.costPerMillion)} per 1M tokens`);
     return format.escape(detail.join("\n")).replaceAll("\n", "&#10;");
   });
-  const costDots = points.map((point, index) => `<circle class="trend-cost-dot" cx="${point.x}" cy="${point.costY}" r="${points.length < 95 ? 3 : 1.5}" fill="${colors.text}" stroke="${colors.bg}" stroke-width="1"><title>${details[index]}</title></circle>`).join("");
+  const costDots = points
+    .map(
+      (point, index) =>
+        `<circle class="trend-cost-dot" cx="${point.x}" cy="${point.costY}" r="${points.length < 95 ? 3 : 1.5}" fill="${colors.text}" stroke="${colors.bg}" stroke-width="1"><title>${details[index]}</title></circle>`,
+    )
+    .join("");
   const labelIndexes = sampleLabelIndexes(points.length, 8);
-  const dates = labelIndexes.map((index) => `<text class="axis" x="${points[index].x}" y="${baseline + 24}" text-anchor="middle">${format.escape(points[index].label)}</text>`).join("");
+  const dates = labelIndexes
+    .map(
+      (index) =>
+        `<text class="axis" x="${points[index].x}" y="${baseline + 24}" text-anchor="middle">${format.escape(points[index].label)}</text>`,
+    )
+    .join("");
   const hitWidth = style === "bar" ? step : plotWidth / Math.max(1, points.length - 1);
-  const hits = interactive ? points.map((point, index) => {
-    const start = Math.max(left, point.x - hitWidth / 2);
-    return `<rect class="hit" x="${start}" y="${top - 4}" width="${Math.min(right, point.x + hitWidth / 2) - start}" height="${plotHeight + 8}" data-tip="${details[index]}"/>`;
-  }).join("") : "";
+  const hits = interactive
+    ? points
+        .map((point, index) => {
+          const start = Math.max(left, point.x - hitWidth / 2);
+          return `<rect class="hit" x="${start}" y="${top - 4}" width="${Math.min(right, point.x + hitWidth / 2) - start}" height="${plotHeight + 8}" data-tip="${details[index]}"/>`;
+        })
+        .join("")
+    : "";
 
-  return `<title>${modeLabel} token usage and estimated API cost</title><desc>${format.escape(note || "Tokens and estimated API cost share the same time axis")}</desc>
+  return `<title>${modeLabel} token usage and ${combinedCost ? "combined cost" : "estimated API cost"}</title><desc>${format.escape(note || "Tokens and cost share the same time axis")}</desc>
     ${interactive ? "" : `<rect width="100%" height="100%" fill="${colors.bg}"/>`}
     <g font-family="${format.escape(theme.fonts.ui)}" fill="${colors.muted}" font-size="11">
       <rect x="${left}" y="17" width="15" height="9" rx="1" fill="${colors.accent}"/><text x="${left + 22}" y="26" fill="${colors.text}" font-size="13">Tokens</text>
-      <text x="${width / 2}" y="26" text-anchor="middle" font-size="13">${modeLabel}</text>
-      <line x1="${right - 188}" x2="${right - 167}" y1="22" y2="22" stroke="${colors.text}" stroke-width="2.5" stroke-dasharray="${dash}"/><text x="${right}" y="26" text-anchor="end" fill="${colors.text}" font-size="13">Estimated API cost (USD)</text>
-      ${ticks}<g fill="${colors.accent}">${tokenMarks}</g>${costPath}${costDots}${dates}${hits}
+      ${interactive ? "" : `<text x="${width / 2}" y="26" text-anchor="middle" font-size="13">${modeLabel}</text>`}
+      <line x1="${right - costLegendOffset}" x2="${right - costLegendOffset + 21}" y1="22" y2="22" stroke="${colors.text}" stroke-width="2.5" stroke-dasharray="${dash}"/><text x="${right}" y="26" text-anchor="end" fill="${colors.text}" font-size="13">${costLegend}</text>
+      ${ticks}${negativeTick}<g fill="${colors.accent}">${tokenMarks}</g>${costPath}${costDots}${dates}${hits}
       ${note ? `<text x="${width / 2}" y="${height - 20}" text-anchor="middle" font-size="12">${format.escape(note)}</text>` : ""}
       ${points.length ? "" : `<text x="${width / 2}" y="${top + plotHeight / 2}" text-anchor="middle" font-size="13">No usage in this date range</text>`}
     </g>`;
 }
 
-export function smoothCurveCommands(points: Array<{ x: number; y: number }>, clamp = false): string {
+export function smoothCurveCommands(
+  points: Array<{ x: number; y: number }>,
+  clamp = false,
+): string {
   let path = "";
 
   for (let index = 0; index < points.length - 1; index += 1) {
@@ -451,7 +609,8 @@ export function smoothCurveCommands(points: Array<{ x: number; y: number }>, cla
     let control1Y = current.y + (next.y - previous.y) / 6;
     let control2Y = next.y - (following.y - current.y) / 6;
     if (clamp) {
-      const min = Math.min(current.y, next.y), max = Math.max(current.y, next.y);
+      const min = Math.min(current.y, next.y),
+        max = Math.max(current.y, next.y);
       control1Y = Math.max(min, Math.min(max, control1Y));
       control2Y = Math.max(min, Math.min(max, control2Y));
     }
@@ -475,6 +634,7 @@ export function reportRuntimeSource(): string {
     roiPercentages,
     rangeForPreset,
     sampleLabelIndexes,
+    workspaceSurfaceName,
     mergeSurfaceRows,
     summarizeTokenComposition,
     buildRoiMetrics,
@@ -484,7 +644,8 @@ export function reportRuntimeSource(): string {
     smoothCurveCommands,
     renderUsageTrend,
   ];
-  const exports = "rangeForPreset, sampleLabelIndexes, mergeSurfaceRows, summarizeTokenComposition, buildRoiMetrics, roiCurveSegments, buildUsageTrend, formatTrendCost, renderUsageTrend, USAGE_TREND_SIZE";
+  const exports =
+    "rangeForPreset, sampleLabelIndexes, workspaceSurfaceName, mergeSurfaceRows, summarizeTokenComposition, buildRoiMetrics, roiCurveSegments, buildUsageTrend, formatTrendCost, renderUsageTrend, USAGE_TREND_SIZE";
   return `const __codexReportRuntime = (() => {\nconst USAGE_TREND_SIZE = ${JSON.stringify(USAGE_TREND_SIZE)};\n${functions.map((fn) => fn.toString()).join("\n")}\nreturn { ${exports} };\n})();\nconst { ${exports} } = __codexReportRuntime;`;
 }
 

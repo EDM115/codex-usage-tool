@@ -1,24 +1,43 @@
 #!/usr/bin/env bun
 import type { CliOptions, PaymentHistory, SourceMode, PricingSource, UsageDataset } from "./types";
+import type { ModelCatalog } from "./model-catalog";
 
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { buildDataset } from "./aggregate";
 import { loadWhamAnalytics } from "./analytics-api";
-import { resolveAuthFromHomes, deduplicateChatGptAccounts } from "./auth";
+import { resolveAuthFromHomes, deduplicateChatGptAccounts, hasEnvChatGptCredentials } from "./auth";
 import { startAccountRequests, accountScope } from "./account-api";
 import { resolveCodexHomes } from "./codex-homes";
+import { namedCredentialValues } from "./credential-env";
 import { outputProgressWeights, writeOutputs } from "./export";
+import { mergeExternalCreditBalances, readExternalCreditBalances } from "./observations";
 import { loadPayments } from "./payments";
+import {
+  isPlatformExportFilename,
+  loadPlatformAnalytics,
+  loadPlatformExports,
+  mergePlatformSources,
+} from "./platform-analytics";
+import { platformSnapshots, type PlatformAnalytics } from "./platform-data";
 import { loadPricing } from "./pricing";
 import { ROLLOUT_PARSE_CACHE_VERSION } from "./parse-cache";
 import { AccountApiProgress, CliProgress } from "./progress";
 import { collectRolloutEvents } from "./rollouts";
-import { parseSections, REPORT_SECTIONS } from "./sections";
+import { parseSections, REPORT_SECTIONS, REPORT_SECTION_NAMES } from "./sections";
 import { resolveUsageThemes, validateThemeChoice } from "./theme";
 import { loadUsageDatasets, mergeUsageDatasets, resolvePortableAccountScopes } from "./usage-json";
 import { compactNumber, money, pluralize } from "./util";
+
+type PlatformCredential = {
+  apiKey: string;
+  source: "public" | "auto";
+  label: string;
+};
+type PlatformInputs = { paths: string[]; sync: boolean; credentials: PlatformCredential[] };
+const PLATFORM_KEY_NEEDED =
+  "Platform analytics needs an API key, set OPENAI_ADMIN_KEY, CODEX_API_KEY or OPENAI_API_KEY (also accepts suffixed names), or use a saved Codex API-key login";
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
@@ -30,16 +49,33 @@ async function main() {
   }
 
   const progress = new CliProgress({ silent: options.silent });
+  try {
+    await collect(options, progress);
+  } finally {
+    progress.stop();
+  }
+}
+
+async function collect(options: CliOptions, progress: CliProgress) {
+  const canSyncPlatform = !options.noApi && options.platformAnalytics !== false;
+  const credentials = canSyncPlatform ? platformEnvCredentials() : [];
+  const platform: PlatformInputs = {
+    paths: resolvePlatformExports(options),
+    sync: canSyncPlatform && (credentials.length > 0 || options.platformAnalytics === true),
+    credentials,
+  };
+  const platformWeight = platform.sync ? 18 : platform.paths.length ? 2 : 0;
 
   const codexHomes = resolveCodexHomes(
     options.codexHomes,
     options.codexRoots,
     !options.noAutoDiscovery,
   );
-  progress.setSteps(globalProgressSteps(options, codexHomes.length > 0));
+  const accountWorkflow = codexHomes.length > 0 || (!options.noApi && hasEnvChatGptCredentials());
+  progress.setSteps(globalProgressSteps(options, accountWorkflow, platformWeight));
   progress.step(
     `Resolved ${codexHomes.length} ${pluralize("Codex home", codexHomes.length)}`,
-    codexHomes.length > 0 ? "success" : options.usageJsons.length > 0 ? "neutral" : "failure",
+    codexHomes.length > 0 ? "success" : "neutral",
   );
   progress.status("Reading usage JSON inputs");
   const savedOutput = resolve(options.outDir, "usage-data.json");
@@ -59,10 +95,16 @@ async function main() {
   );
   const timezone = resolveUsageTimezone(codexHomes.length > 0, importedDatasets, options.timezone);
 
-  if (codexHomes.length === 0 && importedDatasets.length === 0) {
-    progress.finish();
-
-    throw new Error("No usage sources found, pass --codex-home, --codex-root or --usage-json");
+  if (
+    !accountWorkflow &&
+    importedDatasets.length === 0 &&
+    !platform.paths.length &&
+    !platform.credentials.length
+  ) {
+    if (platform.sync) throw new Error(PLATFORM_KEY_NEEDED);
+    throw new Error(
+      "No usage sources found, pass --codex-home, --codex-root, --usage-json or --platform-json, or configure credentials in .env",
+    );
   }
 
   progress.status("Loading pricing table");
@@ -72,7 +114,7 @@ async function main() {
   });
   progress.step(`Pricing table : ${pricing.source}`);
 
-  if (codexHomes.length === 0) {
+  if (!accountWorkflow) {
     progress.status(
       options.paymentsJson ? "Reading payment override JSON" : "No payment override input",
     );
@@ -88,20 +130,42 @@ async function main() {
       payments ? paymentStatus(payments) : "No payment override input",
       payments ? "success" : "neutral",
     );
-    const themeResolution = resolveImportedTheme(importedDatasets, options.theme);
-    progress.step(`Theme : ${themeResolution?.themeChoice ?? importedDatasets[0].themeChoice}`);
+    const themeResolution = importedDatasets.length
+      ? resolveImportedTheme(importedDatasets, options.theme)
+      : resolveUsageThemes([], options.theme);
+    progress.step(`Theme : ${themeResolution?.themeChoice ?? importedDatasets[0]?.themeChoice}`);
     progress.status("Merging imported usage datasets");
-    const dataset = mergeUsageDatasets(importedDatasets, {
-      from: options.from,
-      to: options.to,
-      timezone,
-      ...themeResolution,
-      pricing,
-      estimateModel: options.estimateModel,
-      payments,
-    });
-    progress.step("Dataset built from usage JSON");
-    await writeDataset(dataset, options, progress);
+    const dataset = importedDatasets.length
+      ? mergeUsageDatasets(importedDatasets, {
+          from: options.from,
+          to: options.to,
+          timezone,
+          ...themeResolution,
+          pricing,
+          estimateModel: options.estimateModel,
+          payments,
+        })
+      : buildDataset({
+          profileResult: { fetched: false },
+          events: [],
+          codexHomes: [],
+          sourceMode: options.source,
+          from: options.from,
+          to: options.to,
+          timezone,
+          localStats: { rolloutFiles: 0, sqliteDatabases: 0, sqliteThreads: 0, parseErrors: [] },
+          pricing,
+          estimateModel: options.estimateModel,
+          payments,
+          ...(themeResolution ?? resolveUsageThemes([], options.theme)),
+        });
+    progress.step(
+      importedDatasets.length
+        ? "Dataset built from usage JSON"
+        : "Dataset ready for Platform analytics",
+    );
+    if (platformWeight) await addPlatformAnalytics(dataset, options, progress, platform);
+    await writeDataset(dataset, options, progress, pricing.catalog);
 
     return;
   }
@@ -109,33 +173,90 @@ async function main() {
   progress.status("Resolving Codex credential stores");
   const resolvedAuth = await resolveAuthFromHomes(codexHomes, { skipKeyring: options.noApi });
   const accounts = deduplicateChatGptAccounts(resolvedAuth.credentials);
-  const apiKeyHomes = resolvedAuth.credentials.filter((credential) => credential.kind === "api-key");
+  const apiKeyHomes = resolvedAuth.credentials.filter(
+    (credential) => credential.kind === "api-key",
+  );
+  if (platform.sync && options.platformAnalytics === true) {
+    const stored = apiKeyHomes.flatMap(({ apiKey }, index): PlatformCredential[] => {
+      const key = apiKey.trim();
+      return key
+        ? [
+            {
+              apiKey: key,
+              source: "auto",
+              label:
+                apiKeyHomes.length === 1
+                  ? "saved Codex API-key login"
+                  : `saved Codex API-key login ${index + 1}`,
+            },
+          ]
+        : [];
+    });
+    platform.credentials = uniquePlatformCredentials([...platform.credentials, ...stored]);
+  }
+  if (
+    !codexHomes.length &&
+    !accounts.length &&
+    !importedDatasets.length &&
+    !platform.paths.length &&
+    !platform.credentials.length
+  ) {
+    throw new Error(
+      [...resolvedAuth.diagnostics, "No usable ChatGPT credentials found in .env"].join("\n"),
+    );
+  }
   progress.step(
-    accounts.length ? `Auth material found : ${accounts.length} ${pluralize("ChatGPT account", accounts.length)}${apiKeyHomes.length ? `, ${apiKeyHomes.length} API-key ${pluralize("home", apiKeyHomes.length)}` : ""}`
-      : apiKeyHomes.length ? "API-key authentication found : using local usage, account APIs skipped"
-      : "No account authentication found : using local usage",
+    accounts.length
+      ? `Auth material found : ${accounts.length} ${pluralize("ChatGPT account", accounts.length)}${apiKeyHomes.length ? `, ${apiKeyHomes.length} API-key ${pluralize("home", apiKeyHomes.length)}` : ""}`
+      : apiKeyHomes.length
+        ? "API-key authentication found : using local usage, account APIs skipped"
+        : "No account authentication found : using local usage",
     accounts.length || apiKeyHomes.length ? "success" : "neutral",
   );
   const authentication = {
     homes: codexHomes.map((home) => {
       const account = accounts.find((candidate) => candidate.sourceHomes.includes(home.path));
-      return { homePath: home.path, homeLabel: home.label, mode: resolvedAuth.credentials.find((credential) => credential.sourceHome === home.path)?.kind ?? "unavailable" as const, accountId: account ? accountScope(account) : undefined };
+      return {
+        homePath: home.path,
+        homeLabel: home.label,
+        mode:
+          resolvedAuth.credentials.find((credential) => credential.sourceHome === home.path)
+            ?.kind ?? ("unavailable" as const),
+        accountId: account ? accountScope(account) : undefined,
+      };
     }),
     diagnostics: resolvedAuth.diagnostics,
   };
   // Cache freshness requires an account scope recorded in the payment input itself
-  const importedPaymentHistories = importedDatasets.map((dataset) => ({ history: dataset.payments, generatedAt: dataset.generatedAt }));
+  const importedPaymentHistories = importedDatasets.map((dataset) => ({
+    history: dataset.payments,
+    generatedAt: dataset.generatedAt,
+  }));
   importedDatasets = resolvePortableAccountScopes(importedDatasets, authentication.homes);
   const apiProgress = new AccountApiProgress(progress);
-  const accountRequests = startAccountRequests({ accounts, homes: codexHomes, options, importedDatasets, importedPaymentHistories, cacheDir: resolve(".cache", "codex-usage-tool"), progress: apiProgress });
+  const accountRequests = startAccountRequests({
+    accounts,
+    homes: codexHomes,
+    options,
+    importedDatasets,
+    importedPaymentHistories,
+    cacheDir: resolve(".cache", "codex-usage-tool"),
+    progress: apiProgress,
+  });
   const { profilePromise, paymentsPromise } = accountRequests;
   progress.status("Resolving report theme");
   const themeResolution = resolveUsageThemes(codexHomes, options.theme);
   progress.step(`Theme : ${themeResolution.themeChoice}`);
   let analyticsPromise: ReturnType<typeof loadWhamAnalytics> | undefined;
-  const startAnalytics = (threads: Parameters<typeof loadWhamAnalytics>[0]["threads"], localDates: string[]) => {
+  const startAnalytics = (
+    threads: Parameters<typeof loadWhamAnalytics>[0]["threads"],
+    localDates: string[],
+  ) => {
     if (analyticsPromise) return;
-    analyticsPromise = accountRequests.startAnalytics([...(threads ?? []), ...importedDatasets.flatMap((dataset) => dataset.local.threads ?? [])], localDates);
+    analyticsPromise = accountRequests.startAnalytics(
+      [...(threads ?? []), ...importedDatasets.flatMap((dataset) => dataset.local.threads ?? [])],
+      localDates,
+    );
     void analyticsPromise.catch(() => {});
   };
   const local =
@@ -145,6 +266,9 @@ async function main() {
 
           return {
             events: [],
+            timingSamples: [],
+            auditFacts: [],
+            delegationEdges: [],
             capabilityEvents: [],
             threads: [],
             rolloutFiles: 0,
@@ -174,7 +298,7 @@ async function main() {
           from: options.from,
           to: options.to,
           progress,
-          cacheDir: resolve(".cache", "codex-usage-tool"),
+          cacheDir: codexHomes.length ? resolve(".cache", "codex-usage-tool") : undefined,
           onDiscovered: ({ threads, dates }) => {
             if (options.from || dates.length) startAnalytics(threads, dates);
           },
@@ -182,7 +306,8 @@ async function main() {
 
   apiProgress.show();
   const profileResult = await profilePromise;
-  const profileSkipped = !profileResult.profile && (options.source === "local" || options.noApi || !accounts.length);
+  const profileSkipped =
+    !profileResult.profile && (options.source === "local" || options.noApi || !accounts.length);
   progress.step(
     profileResult.profile
       ? "Profile data ready"
@@ -193,8 +318,6 @@ async function main() {
   );
 
   if (options.source === "backend" && !profileResult.profile) {
-    progress.finish();
-
     throw new Error(
       `Backend source requested but Profile API data is unavailable : ${profileResult.error ?? (apiKeyHomes.length ? "API-key authentication supports local reporting, use --source local or hybrid" : "no usable ChatGPT account credential")}`,
     );
@@ -231,6 +354,9 @@ async function main() {
     profileResult,
     authentication,
     events: local.events,
+    timingSamples: local.timingSamples.length ? local.timingSamples : undefined,
+    auditFacts: local.auditFacts,
+    delegationEdges: local.delegationEdges,
     capabilityEvents: local.capabilityEvents,
     codexHomes,
     sourceMode: options.source,
@@ -265,18 +391,191 @@ async function main() {
       : currentDataset;
   progress.step("Dataset built");
 
-  await writeDataset(dataset, options, progress);
+  if (platformWeight) await addPlatformAnalytics(dataset, options, progress, platform);
+  await writeDataset(dataset, options, progress, pricing.catalog);
+}
+
+function uniquePlatformCredentials(credentials: PlatformCredential[]): PlatformCredential[] {
+  const seen = new Set<string>();
+  return credentials.filter(({ apiKey }) => {
+    if (seen.has(apiKey)) return false;
+    seen.add(apiKey);
+    return true;
+  });
+}
+
+function platformEnvCredentials(): PlatformCredential[] {
+  return uniquePlatformCredentials(
+    ["OPENAI_ADMIN_KEY", "CODEX_API_KEY", "OPENAI_API_KEY"].flatMap((base) =>
+      namedCredentialValues(base, process.env).map(({ name, value }) => ({
+        apiKey: value,
+        source: base === "OPENAI_ADMIN_KEY" ? "public" : "auto",
+        label: name,
+      })),
+    ),
+  );
+}
+
+function resolvePlatformExports(options: CliOptions): string[] {
+  const paths = new Map<string, string>();
+  const add = (input: string) => {
+    const path = resolve(input);
+    let canonical = path;
+    try {
+      canonical = realpathSync(path);
+    } catch {
+      /* the importer reports unreadable explicit exports */
+    }
+    const key = process.platform === "win32" ? canonical.toLowerCase() : canonical;
+    paths.delete(key);
+    paths.set(key, path);
+  };
+  if (!options.noAutoDiscovery) {
+    const dirs = new Set([
+      resolve(),
+      resolve("platform-exports"),
+      resolve(options.outDir),
+      resolve(options.outDir, "platform-exports"),
+    ]);
+    for (const dir of dirs) {
+      try {
+        const files = readdirSync(dir, { withFileTypes: true });
+        for (const name of files
+          .filter((entry) => entry.isFile() && isPlatformExportFilename(entry.name))
+          .map((entry) => entry.name)
+          .sort())
+          add(resolve(dir, name));
+      } catch (error) {
+        if (
+          !["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes(
+            (error as NodeJS.ErrnoException).code ?? "",
+          )
+        )
+          throw error;
+      }
+    }
+  }
+  for (const path of options.platformJsons) add(path);
+
+  return [...paths.values()];
+}
+
+async function addPlatformAnalytics(
+  dataset: UsageDataset,
+  options: CliOptions,
+  progress: CliProgress,
+  platform: PlatformInputs,
+) {
+  const importCount = platform.paths.length;
+  if (importCount)
+    progress.status(`Reading ${importCount} Platform JSON ${pluralize("export", importCount)}`);
+  const imported = importCount
+    ? await loadPlatformExports(platform.paths, {
+        from: options.from ?? undefined,
+        to: options.to ?? undefined,
+      })
+    : undefined;
+  const live: PlatformAnalytics[] = [];
+  const credentialCount = platform.credentials.length;
+  let networkAttempts = 0;
+  if (credentialCount) {
+    const today = new Date();
+    const to = options.to ?? today.toISOString().slice(0, 10);
+    const end = new Date(`${to}T00:00:00Z`);
+    const year = end.getUTCFullYear() - 1;
+    const month = end.getUTCMonth();
+    const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    const from =
+      options.from ??
+      new Date(Date.UTC(year, month, Math.min(lastDay, end.getUTCDate())))
+        .toISOString()
+        .slice(0, 10);
+    for (const [index, credential] of platform.credentials.entries()) {
+      const label =
+        credentialCount > 1
+          ? `Platform analytics ${index + 1}/${credentialCount} (${credential.label})`
+          : "Platform analytics";
+      progress.status(
+        `Checking Platform analytics cache${credentialCount > 1 ? ` (${credential.label})` : ""}`,
+      );
+      const snapshot = await loadPlatformAnalytics({
+        apiKey: credential.apiKey,
+        source: credential.source,
+        cacheDir: resolve(".cache", "codex-usage-tool"),
+        from,
+        to,
+        onRequestProgress: (completed, total, active) =>
+          progress.statusProgress(
+            `${label} [${completed}/${total}]${active[0] ? ` · ${active[0].replace(/^Platform /, "")}` : ""}`,
+            index * total + completed,
+            credentialCount * total,
+          ),
+        onRequestsComplete: (count) => {
+          networkAttempts += count;
+        },
+      });
+      live.push({ ...snapshot, credentialLabel: credential.label });
+    }
+  }
+  Object.assign(
+    dataset,
+    mergePlatformSources(
+      [...live, ...platformSnapshots(dataset), imported],
+      options.from,
+      options.to,
+    ),
+  );
+  if (platform.sync && !credentialCount) {
+    progress.step(PLATFORM_KEY_NEEDED, "failure");
+
+    return;
+  }
+  const sources = platformSnapshots(dataset);
+  const status =
+    sources.length && sources.every((source) => source.status === "available")
+      ? "available"
+      : sources.some((source) => source.available)
+        ? "partial"
+        : "unavailable";
+  const summary =
+    status === "available"
+      ? "Platform analytics ready"
+      : status === "partial"
+        ? "Platform analytics partial"
+        : "Platform analytics unavailable";
+  const requests = credentialCount
+    ? `, ${networkAttempts} network ${networkAttempts === 1 ? "request" : "requests"}`
+    : "";
+  const credential =
+    credentialCount === 1
+      ? `, using ${platform.credentials[0].label}`
+      : credentialCount > 1
+        ? `, using ${credentialCount} credentials`
+        : "";
+  const exports = importCount ? `, ${importCount} JSON ${pluralize("export", importCount)}` : "";
+  progress.step(
+    `${summary}${requests}${credential}${exports}`,
+    status === "available" ? "success" : status === "partial" ? "neutral" : "failure",
+  );
 }
 
 async function writeDataset(
   dataset: UsageDataset,
   options: CliOptions,
   progress: CliProgress,
+  pricingCatalog: ModelCatalog,
 ): Promise<void> {
+  if (options.creditBalancesJson) {
+    dataset.externalCreditBalances = mergeExternalCreditBalances([
+      ...readExternalCreditBalances(options.creditBalancesJson),
+      ...(dataset.externalCreditBalances ?? []),
+    ]);
+  }
   const result = await writeOutputs(dataset, resolve(options.outDir), {
     includePng: !options.noPng,
     reportOnly: options.command === "collect",
     sections: options.sections,
+    pricingCatalog,
     progress,
   });
 
@@ -294,7 +593,16 @@ async function writeDataset(
   );
 
   if (!options.silent) {
-    if (dataset.sourceMode !== "backend" && dataset.local.coverage.status !== "complete") {
+    const hasLocalSource =
+      dataset.codexHomes.length > 0 ||
+      dataset.local.rolloutFiles > 0 ||
+      dataset.local.sqliteDatabases > 0 ||
+      dataset.local.coverage.missingRoots.length > 0;
+    if (
+      hasLocalSource &&
+      dataset.sourceMode !== "backend" &&
+      dataset.local.coverage.status !== "complete"
+    ) {
       const coverage = dataset.local.coverage;
       console.warn(
         `Local coverage warning : ${coverage.status}, parsed ${coverage.parsedFiles}/${coverage.discoveredFiles}, failed ${coverage.failedFiles}, malformed lines ${coverage.malformedLines}`,
@@ -329,7 +637,8 @@ async function writeDataset(
       );
     }
 
-    for (const diagnostic of dataset.authentication?.diagnostics ?? []) console.warn(`Authentication warning : ${diagnostic}`);
+    for (const diagnostic of dataset.authentication?.diagnostics ?? [])
+      console.warn(`Authentication warning : ${diagnostic}`);
 
     if (dataset.profile?.error) {
       console.warn(`Profile API warning : ${dataset.profile.error}`);
@@ -341,6 +650,14 @@ async function writeDataset(
 
     if (dataset.analytics?.error) {
       console.warn(`Analytics API warning : ${dataset.analytics.error}`);
+    }
+    const sources = platformSnapshots(dataset);
+    for (const [index, platform] of sources.entries()) {
+      const source =
+        sources.length > 1 ? ` (${platform.credentialLabel ?? `source ${index + 1}`})` : "";
+      for (const message of new Set(platform.issues.map((issue) => issue.message))) {
+        console.warn(`Platform analytics warning${source} : ${message}`);
+      }
     }
 
     for (const warning of result.warnings) {
@@ -397,6 +714,7 @@ export function parseArgs(args: string[]): CliOptions {
     codexHomes: [],
     codexRoots: [],
     usageJsons: [],
+    platformJsons: [],
     noAutoDiscovery: false,
     noHistory: false,
     outDir: "outputs/codex-usage",
@@ -491,6 +809,22 @@ export function parseArgs(args: string[]): CliOptions {
         options.paymentsJson = next();
 
         break;
+      case "--credit-balances-json":
+        options.creditBalancesJson = next();
+
+        break;
+      case "--platform-analytics":
+        options.platformAnalytics ??= true;
+
+        break;
+      case "--no-platform-analytics":
+        options.platformAnalytics = false;
+
+        break;
+      case "--platform-json":
+        options.platformJsons.push(next());
+
+        break;
       case "--no-api":
         options.noApi = true;
 
@@ -544,7 +878,11 @@ export function parseArgs(args: string[]): CliOptions {
   return options;
 }
 
-function globalProgressSteps(options: CliOptions, hasLocalHomes: boolean): Array<{ weight: number }> {
+function globalProgressSteps(
+  options: CliOptions,
+  hasLocalHomes: boolean,
+  platformWeight: number,
+): Array<{ weight: number }> {
   // Weights are relative progress-bar budget, not measurements of elapsed time. A loop updates its own `completed / total` fraction within this budget, so expensive local work stays visible without making the bar jump backwards when the number of rollout files is discovered at runtime
   if (!hasLocalHomes) {
     return [
@@ -554,6 +892,7 @@ function globalProgressSteps(options: CliOptions, hasLocalHomes: boolean): Array
       1, // Read an optional payment override without discovering local auth
       1, // Resolve the report theme
       1, // Merge imported datasets
+      ...(platformWeight ? [platformWeight] : []),
       ...outputProgressWeights({
         includePng: !options.noPng,
         reportOnly: options.command === "collect",
@@ -581,6 +920,7 @@ function globalProgressSteps(options: CliOptions, hasLocalHomes: boolean): Array
     2, // Fetch payment history or read explicit monthly overrides
     1, // Fetch or read WHAM analytics
     1, // Aggregate the final usage dataset
+    ...(platformWeight ? [platformWeight] : []),
     ...outputProgressWeights({
       includePng: !options.noPng,
       reportOnly: options.command === "collect",
@@ -620,20 +960,26 @@ Usage :
 
 Commands :
   generate   Collect data and write HTML, SVG, PNG, JSON and CSV outputs
-  collect    Collect data and write usage-data.json/cost-estimate.csv only
+  collect    Collect data and write JSON, HTML and CSV outputs without static images
+             Includes platform-costs.csv when Platform Costs rows are available
   help       Show this help (default)
 
 Data options :
   --codex-home <path>        Add a .codex directory, repeatable
   --codex-root <path>        Add a parent directory containing .codex, repeatable
   --usage-json <path>        Add a generated usage-data.json, repeatable
-  --no-auto-discovery        Skip automatic CODEX_HOME and current-user .codex discovery
+  --no-auto-discovery        Skip automatic Codex home and Platform JSON discovery
   --refresh-payments         Refresh payment history even if its seven-day cache is fresh
   --no-history               Do not reuse usage-data.json already in --out
   --source <mode>            hybrid (default) | backend | local
   --profile-json <path>      Use a saved /profiles/me JSON response
   --payments-json <path>     Override monthly USD spend with a {"YYYY-MM": amount} JSON object
-  --no-api                   Disable Profile, WHAM analytics and payment API calls
+  --credit-balances-json <path>  Import dated API Platform and Daybreak credit balances in USD
+  --platform-analytics       Enable live Platform analytics, include saved Codex API-key logins
+                             Live by default with OPENAI_ADMIN_KEY, CODEX_API_KEY or OPENAI_API_KEY, including suffixed names
+  --no-platform-analytics    Disable live Platform analytics, keep Platform JSON imports
+  --platform-json <path>     Import a Platform Activity or Cost JSON export, repeatable, known filenames auto-discovered
+  --no-api                   Disable Profile, WHAM analytics, payment and Platform API calls
   --base-url <url>           Default : https://chatgpt.com/backend-api
 
 Filters :
@@ -655,6 +1001,9 @@ Output :
 
 Theme :
   --theme <theme>            EDM115 | config | a built-in theme, defaults to config when usable, otherwise EDM115
+
+Report sections :
+  ${REPORT_SECTION_NAMES.join(", ")}
 
 Examples :
   bun usage generate --codex-home C:\\Users\\EDM115\\.codex --out outputs\\codex-usage
@@ -690,6 +1039,6 @@ function paymentStatus(history: PaymentHistory): string {
 if (import.meta.main) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
+    process.exitCode = 1;
   });
 }

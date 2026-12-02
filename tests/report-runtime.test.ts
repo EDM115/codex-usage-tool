@@ -2,13 +2,16 @@ import { expect, test } from "bun:test";
 
 import {
   buildRoiMetrics,
+  buildUsageTrend,
   mergeSurfaceRows,
   rangeForPreset,
   reportRuntimeSource,
+  renderUsageTrend,
   roiCurveSegments,
   summarizeTokenComposition,
   type SurfaceUsageRow,
 } from "../src/report-runtime";
+import { EDM115_THEME } from "../src/theme";
 import type { DailyUsage } from "../src/types";
 
 test("rangeForPreset keeps rolling presets Codex-anchored and expands only All time to payment months", () => {
@@ -275,9 +278,9 @@ test("reportRuntimeSource evaluates the exact exported helpers", () => {
     rangeForPreset(dates, "30d", ["2026-01"]),
   );
   expect(runtime.summarizeTokenComposition(days)).toEqual(summarizeTokenComposition(days));
-  expect(runtime.buildRoiMetrics(costDays, { "2026-07-31": 31 }, "2026-07-31", "2026-07-31")).toEqual(
-    buildRoiMetrics(costDays, { "2026-07-31": 31 }, "2026-07-31", "2026-07-31"),
-  );
+  expect(
+    runtime.buildRoiMetrics(costDays, { "2026-07-31": 31 }, "2026-07-31", "2026-07-31"),
+  ).toEqual(buildRoiMetrics(costDays, { "2026-07-31": 31 }, "2026-07-31", "2026-07-31"));
   expect(
     runtime.roiCurveSegments(
       buildRoiMetrics(costDays, { "2026-07-31": 31 }, "2026-07-31", "2026-07-31").monthly,
@@ -307,6 +310,97 @@ test("the report trend totals tokens and estimated cost over the same periods", 
     { label: "2026-06-28", tokens: 1_000_000, cost: 2 },
     { label: "2026-06-29", tokens: 3_000_000, cost: 18 },
   ]);
+});
+
+test("the combined trend separates billed USD and uses measured input for cache rate", () => {
+  const codex = {
+    ...reportDay("2026-06-26", {
+      total: 130,
+      input: 100,
+      cached: 30,
+      output: 30,
+      reasoning: 5,
+      backendOnly: 0,
+    }),
+    estimatedCostUsd: 2,
+  };
+  const combined = {
+    ...codex,
+    totalTokens: 480,
+    estimatedCostUsd: -2,
+    platform: {
+      breakdown: {
+        totalTokens: 350,
+        inputTokens: 300,
+        cachedInputTokens: 70,
+        outputTokens: 50,
+        reasoningOutputTokens: 10,
+      },
+      models: {},
+      billedCostUsd: -4,
+      cacheRateInputTokens: 200,
+      cachedInputTokensForRate: 60,
+      reasoningMetricOutputTokens: 30,
+      reasoningOutputTokensForRate: 8,
+    },
+  };
+  expect(summarizeTokenComposition([combined])).toMatchObject({
+    input: 400,
+    output: 80,
+    cachedInput: 90,
+    uncachedInput: 210,
+    cacheRate: 30,
+    unclassifiedInput: 100,
+    reasoningOutput: 13,
+    visibleOutput: 47,
+    unclassifiedOutput: 20,
+  });
+  const trend = buildUsageTrend([combined], "daily");
+  expect(trend[0]).toMatchObject({
+    tokens: 480,
+    cost: -2,
+    platformTokens: 350,
+    platformBilledUsd: -4,
+  });
+  const svg = renderUsageTrend(trend, "daily", "bar", EDM115_THEME, {
+    tokens: String,
+    money: (value) => value.toFixed(2),
+    escape: String,
+  });
+  expect(svg).toContain("Platform billed : -4.00");
+  expect(svg).toContain("Codex estimated cost : 2.00");
+  expect(svg).not.toContain('height="-');
+  expect(
+    buildRoiMetrics([codex], { "2026-06-26": 1 }, "2026-06-26", "2026-06-26").estimatedApiValue,
+  ).toBe(2);
+});
+
+test("the interactive trend omits the mode label and uses its billed cost formatter", () => {
+  const series = [
+    {
+      label: "2026-06-22",
+      tokens: 100,
+      localTokens: 100,
+      unattributedTokens: 0,
+      cost: 1.0000123,
+      costPerMillion: 10000.123,
+      platformBilledUsd: 0.0000123,
+    },
+  ];
+  const format = {
+    tokens: String,
+    money: String,
+    billedMoney: (value: number) => value.toFixed(2),
+    escape: String,
+  };
+  const html = renderUsageTrend(series, "weekly", "bar", EDM115_THEME, format, true);
+  const svg = renderUsageTrend(series, "weekly", "bar", EDM115_THEME, format);
+
+  expect(html).toContain("<title>Weekly token usage and combined cost</title>");
+  expect(html).not.toContain(">Weekly</text>");
+  expect(html).toContain("Platform billed : 0.00&#10;");
+  expect(svg).toContain(">Weekly</text>");
+  expect(svg).toContain("Platform billed : $0.000012&#10;");
 });
 
 function surfaceRow(

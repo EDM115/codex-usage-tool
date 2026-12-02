@@ -72,18 +72,25 @@ export function dateKey(isoTimestamp: string, timezone: string): string {
     return isoTimestamp.slice(0, 10);
   }
 
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
+  let formatter = DATE_FORMATTERS.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    DATE_FORMATTERS.set(timezone, formatter);
+  }
+  const parts = formatter.formatToParts(date);
   const year = parts.find((p) => p.type === "year")?.value ?? "1970";
   const month = parts.find((p) => p.type === "month")?.value ?? "01";
   const day = parts.find((p) => p.type === "day")?.value ?? "01";
 
   return `${year}-${month}-${day}`;
 }
+
+const DATE_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
 
 export function eachDate(from: string, to: string): string[] {
   const out: string[] = [];

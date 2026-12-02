@@ -1,28 +1,45 @@
 import type { ProgressSink } from "./progress";
 import type { CodexHome, LocalThreadSummary, ThreadMetadata } from "./types";
+import type { AuditFact, DelegationEdge } from "./local-audit";
 
 import { Database } from "bun:sqlite";
 import { openSync, readSync, closeSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { fileExists, pluralize } from "./util";
+import {
+  auditIdentifier,
+  delegationEdge,
+  mergeDelegationEdges,
+  parentThreadFromSource,
+  turnAuditFact,
+  uniqueDelegationParents,
+} from "./local-audit";
 
 export type SqliteDiscovery = {
   rolloutPaths: string[];
+  homeByRolloutPath: Map<string, CodexHome>;
   metadataByThreadId: Map<string, ThreadMetadata>;
   threads: LocalThreadSummary[];
+  auditFacts: AuditFact[];
+  delegationEdges: DelegationEdge[];
   sqliteDatabases: number;
   sqliteThreads: number;
 };
 
 export function discoverFromSqlite(homes: CodexHome[], progress?: ProgressSink): SqliteDiscovery {
-  const rolloutPaths = new Set<string>();
+  const homeByRolloutPath = new Map<string, CodexHome>();
   const metadataByThreadId = new Map<string, ThreadMetadata>();
   const threads = new Map<string, LocalThreadSummary>();
+  const nativeEdges: DelegationEdge[] = [];
+  const sourceEdges: DelegationEdge[] = [];
+  const rolloutEdges: DelegationEdge[] = [];
+  const turnHistory: AuditFact[] = [];
+  const seenProjectedTurns = new Set<string>();
   let sqliteDatabases = 0;
   let sqliteThreads = 0;
   const dbPaths = homes.flatMap((home) =>
-    stateDatabasePaths(home.path).map((dbPath) => ({ home, dbPath })),
+    databasePaths(home.path, /^state_\d+\.sqlite$/i).map((dbPath) => ({ home, dbPath })),
   );
 
   if (dbPaths.length === 0) {
@@ -32,18 +49,27 @@ export function discoverFromSqlite(homes: CodexHome[], progress?: ProgressSink):
   for (const [index, item] of dbPaths.entries()) {
     const message = `SQLite read ${index + 1}/${dbPaths.length} : ${item.home.label}`;
     progress?.status(message);
-    const rows = readThreads(item.dbPath);
+    const state = readState(item.dbPath);
 
-    if (rows) {
+    if (state) {
       sqliteDatabases += 1;
-      sqliteThreads += rows.length;
+      sqliteThreads += state.rows.length;
+      for (const edge of state.edges) nativeEdges.push(edge);
+      const byChild = uniqueDelegationParents(state.edges);
 
-      for (const row of rows) {
+      for (const row of state.rows) {
         const rolloutPath = String(row.rollout_path ?? "");
         const threadId = String(row.id ?? "");
 
         if (!threadId) {
           continue;
+        }
+
+        const sourceEdge = delegationEdge(parentThreadFromSource(row.source), threadId);
+        if (sourceEdge) sourceEdges.push(sourceEdge);
+        else if (!byChild.has(threadId) && rolloutPath && !/\.zst$/i.test(rolloutPath)) {
+          const edge = delegationEdge(parentThreadIdFromRollout(rolloutPath), threadId);
+          if (edge) rolloutEdges.push(edge);
         }
 
         const metadata: ThreadMetadata = {
@@ -55,7 +81,6 @@ export function discoverFromSqlite(homes: CodexHome[], progress?: ProgressSink):
             optionalString(row.preview)?.slice(0, 60),
           createdAt: sqliteTimestamp(row.created_at_ms ?? row.created_at),
           updatedAt: sqliteTimestamp(row.updated_at_ms ?? row.updated_at),
-          parentThreadId: rolloutPath ? parentThreadIdFromRollout(rolloutPath) : undefined,
           model: optionalString(row.model),
           reasoningEffort: optionalString(row.reasoning_effort),
           source: optionalString(row.source),
@@ -75,7 +100,8 @@ export function discoverFromSqlite(homes: CodexHome[], progress?: ProgressSink):
         });
 
         if (rolloutPath && fileExists(rolloutPath)) {
-          rolloutPaths.add(resolve(rolloutPath));
+          const path = resolve(rolloutPath);
+          if (!homeByRolloutPath.has(path)) homeByRolloutPath.set(path, item.home);
         }
       }
     }
@@ -89,16 +115,42 @@ export function discoverFromSqlite(homes: CodexHome[], progress?: ProgressSink):
     );
   }
 
+  for (const home of homes) {
+    const historyPaths = databasePaths(home.path, /^thread_history_\d+\.sqlite$/i);
+    for (const path of historyPaths.sort((a, b) => databaseVersion(b) - databaseVersion(a))) {
+      readTurnHistory(path, turnHistory, seenProjectedTurns);
+    }
+  }
+  const nativeChildren = new Set(nativeEdges.map(({ childThreadId }) => childThreadId));
+  const sourceChildren = new Set(sourceEdges.map(({ childThreadId }) => childThreadId));
+  const delegationEdges = mergeDelegationEdges([
+    ...nativeEdges,
+    ...sourceEdges.filter(({ childThreadId }) => !nativeChildren.has(childThreadId)),
+    ...rolloutEdges.filter(
+      ({ childThreadId }) =>
+        !nativeChildren.has(childThreadId) && !sourceChildren.has(childThreadId),
+    ),
+  ]);
+  for (const [childThreadId, parentThreadId] of uniqueDelegationParents(delegationEdges)) {
+    const metadata = metadataByThreadId.get(childThreadId);
+    const thread = threads.get(childThreadId);
+    if (metadata) metadata.parentThreadId = parentThreadId;
+    if (thread) thread.parentThreadId = parentThreadId;
+  }
+
   return {
-    rolloutPaths: [...rolloutPaths],
+    rolloutPaths: [...homeByRolloutPath.keys()],
+    homeByRolloutPath,
     metadataByThreadId,
     threads: [...threads.values()],
+    auditFacts: turnHistory,
+    delegationEdges,
     sqliteDatabases,
     sqliteThreads,
   };
 }
 
-function stateDatabasePaths(home: string): string[] {
+function databasePaths(home: string, match: RegExp): string[] {
   const dirs = [home, join(home, "sqlite")];
   const out: string[] = [];
 
@@ -112,7 +164,7 @@ function stateDatabasePaths(home: string): string[] {
     }
 
     for (const name of names) {
-      if (/^state_\d+\.sqlite$/i.test(name)) {
+      if (match.test(name)) {
         out.push(join(dir, name));
       }
     }
@@ -121,7 +173,13 @@ function stateDatabasePaths(home: string): string[] {
   return out;
 }
 
-function readThreads(dbPath: string): Array<Record<string, unknown>> | null {
+function databaseVersion(path: string): number {
+  return Number(path.match(/_(\d+)\.sqlite$/i)?.[1] ?? 0);
+}
+
+function readState(
+  dbPath: string,
+): { rows: Record<string, unknown>[]; edges: DelegationEdge[] } | null {
   let db: Database | null = null;
 
   try {
@@ -155,11 +213,70 @@ function readThreads(dbPath: string): Array<Record<string, unknown>> | null {
       "updated_at_ms",
       "updated_at",
     ].filter((column) => columns.has(column));
-    return db.query(`select ${selected.join(", ")} from threads`).all() as Array<
+    const rows = db.query(`select ${selected.join(", ")} from threads`).all() as Array<
       Record<string, unknown>
     >;
+    const edges: DelegationEdge[] = [];
+    const edgeColumns = new Set(
+      db
+        .query("pragma table_info(thread_spawn_edges)")
+        .all()
+        .map((row) => (row as { name: string }).name),
+    );
+    if (edgeColumns.has("parent_thread_id") && edgeColumns.has("child_thread_id")) {
+      for (const row of db
+        .query("select parent_thread_id, child_thread_id from thread_spawn_edges")
+        .all() as Array<Record<string, unknown>>) {
+        const edge = delegationEdge(row.parent_thread_id, row.child_thread_id);
+        if (edge) edges.push(edge);
+      }
+    }
+    return { rows, edges };
   } catch {
     return null;
+  } finally {
+    db?.close(false);
+  }
+}
+
+function readTurnHistory(dbPath: string, facts: AuditFact[], seenTurns: Set<string>): void {
+  let db: Database | null = null;
+  try {
+    db = new Database(dbPath, { readonly: true });
+    const columns = new Set(
+      db
+        .query("pragma table_info(thread_turns)")
+        .all()
+        .map((row) => (row as { name: string }).name),
+    );
+    if (!["thread_id", "turn_id", "status", "completed_at"].every((field) => columns.has(field)))
+      return;
+    const duration = columns.has("duration_ms") ? "duration_ms" : "null as duration_ms";
+    for (const value of db
+      .query(`select thread_id, turn_id, status, completed_at, ${duration} from thread_turns`)
+      .iterate()) {
+      const row = value as Record<string, unknown>;
+      const threadId = auditIdentifier(row.thread_id);
+      const turnId = auditIdentifier(row.turn_id);
+      if (!threadId || !turnId) continue;
+      const key = `${threadId}\t${turnId}`;
+      if (seenTurns.has(key)) continue;
+      seenTurns.add(key);
+      const status = row.status;
+      if (status !== "completed" && status !== "failed" && status !== "interrupted") continue;
+      const timestamp =
+        typeof row.completed_at === "number"
+          ? row.completed_at > 1e12
+            ? row.completed_at
+            : row.completed_at * 1000
+          : undefined;
+      const fact = turnAuditFact(threadId, turnId, timestamp, status, {
+        durationMs: row.duration_ms,
+      });
+      if (fact) facts.push(fact);
+    }
+  } catch {
+    // History is an optional projection available in some Codex homes
   } finally {
     db?.close(false);
   }
@@ -180,7 +297,10 @@ function parentThreadIdFromRollout(path: string): string | undefined {
     const bytes = readSync(fd, buffer, 0, buffer.length, 0);
     const firstLine = buffer.toString("utf8", 0, bytes).split("\n", 1)[0];
     const payload = JSON.parse(firstLine).payload;
-    return optionalString(payload?.parent_thread_id);
+    return (
+      optionalString(parentThreadFromSource(payload?.source)) ??
+      optionalString(payload?.parent_thread_id)
+    );
   } catch {
     return undefined;
   } finally {

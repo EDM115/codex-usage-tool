@@ -1,7 +1,18 @@
 import type { UsageDataset } from "./types";
-import type { ReportSection } from "./sections";
+import type { ModelCatalog } from "./model-catalog";
+import { LOCAL_AUDIT_REPORT_SECTIONS, type ReportSection } from "./sections";
+import { renderLocalAuditExports } from "./local-audit-report";
+import { buildLocalToolActivity } from "./local-tool-activity";
+import { creditSeries, renderObservationSvg, timingSeries } from "./report-observations";
+import { workspaceSurfaceName } from "./report-runtime";
+import {
+  platformSeries,
+  renderPlatformCoverageSvg,
+  summarizePlatformForReport,
+} from "./report-platform";
+import { platformSnapshots, platformSourceArtifactName } from "./platform-data";
 
-type Point = { date: string; values: Record<string, number> };
+type Point = { date: string; values: Record<string, number>; details?: Record<string, string> };
 type Chart = { name: string; title: string; points: Point[]; unit: string };
 
 const escape = (value: unknown) =>
@@ -14,20 +25,21 @@ const escape = (value: unknown) =>
 export function renderExtendedChartSvgs(
   dataset: UsageDataset,
   sections: readonly ReportSection[],
+  pricingCatalog?: ModelCatalog,
 ): Array<{ name: string; svg: string }> {
   const enabled = new Set(sections);
   const daily = dataset.analytics?.dailyTokenUsageBreakdown?.data ?? [];
   const workspace = dataset.analytics?.workspaceUsageCounts?.data ?? [];
   const charts: Chart[] = [];
-  for (const [section, field, title] of [
-    ["feature", "threadSource", "By feature"],
-    ["models", "model", "By model"],
-    ["surfaces", "surface", "By surface"],
-    ["turn", "turnTrigger", "By turn start"],
+  for (const [section, name, field, title] of [
+    ["feature", "feature", "threadSource", "By feature"],
+    ["history-model", "models", "model", "By model"],
+    ["history-surface", "surfaces", "surface", "By surface"],
+    ["turn", "turn", "turnTrigger", "By turn start"],
   ] as const) {
     if (!enabled.has(section) || !daily.length) continue;
     charts.push({
-      name: `usage-${section}`,
+      name: `usage-${name}`,
       title: `Total usage history - ${title}`,
       unit: "attributed usage",
       points: daily.map((bucket) => {
@@ -40,22 +52,34 @@ export function renderExtendedChartSvgs(
       }),
     });
   }
-  if (enabled.has("skills")) {
-    for (const [name, title, source] of [
-      ["plugin-activity", "Plugins called", dataset.analytics?.pluginUsage],
-      ["skill-activity", "Skills used", dataset.analytics?.skillUsage],
-    ] as const) {
-      if (!source?.data.length) continue;
+  for (const [section, name, title, source] of [
+    ["tool-plugins", "plugin-activity", "Plugins called", dataset.analytics?.pluginUsage],
+    ["tool-skills", "skill-activity", "Skills used", dataset.analytics?.skillUsage],
+  ] as const) {
+    if (!enabled.has(section) || !source?.data.length) continue;
+    charts.push({
+      name,
+      title,
+      unit: "uses",
+      points: source.data.map((bucket) => ({
+        date: bucket.date,
+        values: Object.fromEntries(bucket.rows.map((row) => [row.label, row.count])),
+      })),
+    });
+  }
+  if (enabled.has("tools-local")) {
+    const { points } = buildLocalToolActivity(
+      dataset.local.auditFacts ?? [],
+      dataset.dateRange.from ?? "",
+      dataset.dateRange.to ?? "",
+    );
+    if (points.length)
       charts.push({
-        name,
-        title,
-        unit: "uses",
-        points: source.data.map((bucket) => ({
-          date: bucket.date,
-          values: Object.fromEntries(bucket.rows.map((row) => [row.label, row.count])),
-        })),
+        name: "local-tool-activity",
+        title: "Local tool calls",
+        unit: "calls",
+        points,
       });
-    }
   }
   for (const [section, name, title, field] of [
     ["messages-model", "messages-model", "Messages by model", "models"],
@@ -75,7 +99,7 @@ export function renderExtendedChartSvgs(
               : (row.client_id ?? row.clientId ?? "other"),
           );
           const label =
-            field === "models" ? (/^other$/i.test(raw) ? "other" : raw) : surfaceName(raw);
+            field === "models" ? (/^other$/i.test(raw) ? "other" : raw) : workspaceSurfaceName(raw);
           values[label] = (values[label] ?? 0) + Number(row.turns ?? 0);
         }
         values.other =
@@ -89,7 +113,48 @@ export function renderExtendedChartSvgs(
       }),
     });
   }
-  return charts.map((chart) => ({ name: chart.name, svg: renderStackedChart(dataset, chart) }));
+  const from = dataset.dateRange.from ?? "";
+  const to = dataset.dateRange.to ?? "";
+  const observations = [
+    ...(enabled.has("speed")
+      ? timingSeries(dataset.local.timingSamples ?? [], from, to, "daily", dataset.local.auditFacts)
+      : []),
+    ...(enabled.has("credits") ? creditSeries(dataset) : []),
+  ];
+  const platformCharts = enabled.has("platform")
+    ? platformSnapshots(dataset).flatMap((source, index) => {
+        const reportSource = summarizePlatformForReport(source, pricingCatalog);
+        const coverage = renderPlatformCoverageSvg(reportSource, from, to, dataset.theme);
+        return [
+          ...platformSeries(reportSource)
+            .filter((chart) => chart.points.length)
+            .map((chart) => ({
+              name: platformSourceArtifactName(chart.name, index),
+              svg: renderObservationSvg(chart, dataset.theme),
+            })),
+          ...(coverage
+            ? [{ name: platformSourceArtifactName("platform-coverage", index), svg: coverage }]
+            : []),
+        ];
+      })
+    : [];
+  const localSections = LOCAL_AUDIT_REPORT_SECTIONS.filter(([section]) => enabled.has(section)).map(
+    ([, kind]) => kind,
+  );
+  const localActivityModes = localSections.includes("activity")
+    ? (["weekly", "cumulative"] as const)
+    : [];
+  return [
+    ...charts.map((chart) => ({ name: chart.name, svg: renderStackedChart(dataset, chart) })),
+    ...observations
+      .filter((chart) => chart.points.length)
+      .map((chart) => ({ name: chart.name, svg: renderObservationSvg(chart, dataset.theme) })),
+    ...platformCharts,
+    ...renderLocalAuditExports(dataset, from, to, dataset.theme, localSections),
+    ...localActivityModes.flatMap((mode) =>
+      renderLocalAuditExports(dataset, from, to, dataset.theme, ["activity"], mode),
+    ),
+  ];
 }
 
 function renderStackedChart(dataset: UsageDataset, chart: Chart): string {
@@ -135,7 +200,10 @@ function renderStackedChart(dataset: UsageDataset, chart: Chart): string {
           if (!value) return "";
           const barHeight = (value / maximum) * plotHeight;
           y -= barHeight;
-          return `<rect x="${x}" y="${y}" width="${barWidth}" height="${barHeight}" fill="${escape(color(categoryIndex))}"><title>${escape(`${point.date} - ${category} : ${format(value)} ${chart.unit}`)}</title></rect>`;
+          const detail =
+            point.details?.[category] ??
+            `${point.date} - ${category} : ${format(value)} ${chart.unit}`;
+          return `<rect x="${x}" y="${y}" width="${barWidth}" height="${barHeight}" fill="${escape(color(categoryIndex))}"><title>${escape(detail)}</title></rect>`;
         })
         .join("");
     })
@@ -176,18 +244,4 @@ function categoryName(raw: string): string {
           .replace(/^start[-_]/, "")
           .replace(/[_-]/g, " ")
           .replace(/\b\w/g, (match) => match.toUpperCase());
-}
-
-function surfaceName(raw: string): string {
-  const name = raw.toUpperCase();
-  if (["CODEX_DESKTOP_APP", "CODEX_WORK_DESKTOP", "DESKTOP_APP"].includes(name))
-    return "Desktop App";
-  if (["CODEX_IDE_VSCODE", "IDE_VSCODE", "VSCODE"].includes(name)) return "Vscode";
-  if (["CODEX_SDK", "SDK"].includes(name)) return "Sdk";
-  if (["CODEX_WORK_WEB", "CODEX_WEB"].includes(name)) return "Work Web";
-  if (["CODEX_CLI", "CLI"].includes(name)) return "Cli";
-  if (["CODEX_GITHUB", "GITHUB_CODE_REVIEW"].includes(name)) return "GitHub Code Review";
-  if (["SERVICE_EXEC", "CODEX_EXEC", "EXEC"].includes(name)) return "Exec";
-  if (name === "CODEX_WORK_MOBILE") return "Mobile";
-  return "other";
 }

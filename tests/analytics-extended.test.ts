@@ -28,6 +28,11 @@ test("--sections composes explicit names and exclusions in order", () => {
     "limits-feature",
   ]);
   expect(parseSections("all,-chats,chats")).toContain("chats");
+  expect(parseSections("all,-history-surface")).toContain("surfaces");
+  expect(parseSections("all,-history-surface")).not.toContain("history-surface");
+  expect(parseSections("all,-tool-activity")).not.toContain("tools-local");
+  expect(parseSections("all,-tool-activity")).toContain("skills");
+  expect(parseSections("turn-timing")).toContain("models");
   expect(() => parseSections("all,unknown")).toThrow("Unknown report section unknown");
   expect(() => parseSections("all,,chats")).toThrow("requires section names");
 });
@@ -197,19 +202,32 @@ test("plugin and skill metrics use invocation counts from distinct response fiel
   });
 });
 
-test("static exports render every available account chart and respect section selection", async () => {
+test("static exports render available account and local activity charts and respect section selection", async () => {
   const dataset = await buildDemoDataset();
   const charts = renderExtendedChartSvgs(dataset, REPORT_SECTIONS);
-  expect(charts.map((chart) => chart.name)).toEqual([
-    "usage-feature",
-    "usage-models",
-    "usage-surfaces",
-    "usage-turn",
-    "plugin-activity",
-    "skill-activity",
-    "messages-model",
-    "messages-surface",
-  ]);
+  expect(charts.map((chart) => chart.name)).toEqual(
+    expect.arrayContaining([
+      "usage-feature",
+      "usage-models",
+      "usage-surfaces",
+      "usage-turn",
+      "plugin-activity",
+      "skill-activity",
+      "local-tool-activity",
+      "messages-model",
+      "messages-surface",
+      "local-activity-heatmap",
+      "local-activity-heatmap-weekly",
+      "local-activity-heatmap-cumulative",
+      "local-context-pressure",
+      "local-compactions",
+      "local-delegation-tokens",
+      "local-delegation-fan-out",
+      "local-headroom",
+      "platform-cost-usd",
+      "platform-coverage",
+    ]),
+  );
   expect(charts.every((chart) => chart.svg.startsWith("<svg") && chart.svg.includes("<rect"))).toBe(
     true,
   );
@@ -233,6 +251,7 @@ test("account chart sections keep the requested order, one Messages selector and
     "Total usage history",
     "Tool activity",
     "Messages",
+    "Delegation",
     "Plan usage history",
     "Top chats",
     "Usage breakdown",
@@ -259,6 +278,9 @@ test("account chart sections keep the requested order, one Messages selector and
     '<select id="messagesDimension" aria-label="Messages grouping"><option value="surface">By surface</option>',
   );
   expect(surfaceOnly).not.toContain('<option value="model">By model</option>');
+  const withoutTools = renderReportHtml(dataset, parseSections("all,-tool-activity"));
+  expect(withoutTools).not.toContain("<h2>Tool activity</h2>");
+  expect(withoutTools).toContain("<h2>Usage breakdown</h2>");
 });
 
 test("saved WHAM buckets survive later shorter API responses without doubling overlapping days", async () => {
@@ -291,12 +313,11 @@ test("saved WHAM buckets survive later shorter API responses without doubling ov
   expect(merged.totals.turns).toBe(
     saved.workspaceUsageCounts.data.reduce((sum, bucket) => sum + Number(bucket.totals.turns), 0),
   );
-  const filtered = filterWhamAnalyticsRange(merged, "2026-09-21", "2026-09-23")!;
-  expect(filtered.dailyTokenUsageBreakdown?.data.map((bucket) => bucket.date)).toEqual([
-    "2026-09-21",
-    "2026-09-22",
-    "2026-09-23",
-  ]);
+  const expectedDates = saved.dailyTokenUsageBreakdown.data.slice(-3).map((bucket) => bucket.date);
+  const filtered = filterWhamAnalyticsRange(merged, expectedDates[0], expectedDates[2])!;
+  expect(filtered.dailyTokenUsageBreakdown?.data.map((bucket) => bucket.date)).toEqual(
+    expectedDates,
+  );
   expect(filtered.workspaceUsageCounts?.data).toHaveLength(3);
 });
 

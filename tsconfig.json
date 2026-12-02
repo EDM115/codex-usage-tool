@@ -10,5 +10,10 @@
     "allowImportingTsExtensions": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/capture-demo.ts"]
+  "include": [
+    "src/**/*.ts",
+    "tests/**/*.ts",
+    "scripts/capture-demo.ts",
+    "scripts/capture-previews.ts"
+  ]
 }

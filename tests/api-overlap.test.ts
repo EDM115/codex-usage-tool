@@ -3,6 +3,8 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+const fixtureEnv = { ...process.env, CODEX_API_KEY: "", OPENAI_API_KEY: "", OPENAI_ADMIN_KEY: "" };
+
 test("CLI overlaps payment history with profile, local collection and WHAM and retains the request count", async () => {
   const root = mkdtempSync(join(tmpdir(), "usage-api-overlap-"));
   const home = join(root, ".codex");
@@ -50,6 +52,7 @@ test("CLI overlaps payment history with profile, local collection and WHAM and r
       resolve("src/cli.ts"),
       "collect",
       "--no-auto-discovery",
+      "--no-platform-analytics",
       "--codex-home",
       home,
       "--base-url",
@@ -66,7 +69,7 @@ test("CLI overlaps payment history with profile, local collection and WHAM and r
       "--out",
       join(root, "output"),
     ],
-    { cwd: root, stdout: "pipe", stderr: "pipe" },
+    { cwd: root, stdout: "pipe", stderr: "pipe", env: fixtureEnv },
   );
   const timeout = setTimeout(() => {
     releasePayment();
@@ -89,6 +92,7 @@ test("CLI overlaps payment history with profile, local collection and WHAM and r
         resolve("src/cli.ts"),
         "collect",
         "--no-auto-discovery",
+        "--no-platform-analytics",
         "--codex-home",
         home,
         "--usage-json",
@@ -107,7 +111,12 @@ test("CLI overlaps payment history with profile, local collection and WHAM and r
         "--out",
         join(root, "imported-output"),
       ],
-      { cwd: mkdtempSync(join(tmpdir(), "usage-imported-cache-")), stdout: "pipe", stderr: "pipe" },
+      {
+        cwd: mkdtempSync(join(tmpdir(), "usage-imported-cache-")),
+        stdout: "pipe",
+        stderr: "pipe",
+        env: fixtureEnv,
+      },
     );
     const [importedExit, importedStderr] = await Promise.all([
       importedRun.exited,
@@ -155,6 +164,7 @@ test("CLI displays live request counts and active payment pagination names", asy
         resolve("src/cli.ts"),
         "collect",
         "--no-auto-discovery",
+        "--no-platform-analytics",
         "--codex-home",
         home,
         "--base-url",
@@ -167,7 +177,7 @@ test("CLI displays live request counts and active payment pagination names", asy
         "--out",
         join(root, "output"),
       ],
-      { cwd: root, stdout: "pipe", stderr: "pipe" },
+      { cwd: root, stdout: "pipe", stderr: "pipe", env: fixtureEnv },
     );
     const [exit, stderr] = await Promise.all([
       child.exited,
