@@ -301,16 +301,28 @@ test("mergeUsageDatasets deduplicates overlapping portable token events and sour
   expect(merged.local.merge).toMatchObject({ duplicateEvents: 2, duplicateSources: 2 });
 });
 
-test("mergeUsageDatasets surfaces conservative overlap handling for aggregate-only inputs", async () => {
-  const legacy = await createDataset({ home: "desktop", model: "gpt-5.5", tokens: 100 });
-  delete legacy.local.events;
-  const merged = mergeUsageDatasets([legacy, structuredClone(legacy)], {
+test("overlapping aggregate-only imports keep current totals and backfill uncovered dates", async () => {
+  const [current, older, overlapping] = await Promise.all([
+    createDataset({ home: "desktop", model: "gpt-5.5", tokens: 100, date: "2026-10-01" }),
+    createDataset({ home: "desktop", model: "gpt-5.5", tokens: 40, date: "2026-09-30" }),
+    createDataset({ home: "desktop", model: "gpt-5.5", tokens: 900, date: "2026-10-01" }),
+  ]);
+  delete current.local.events;
+  delete older.local.events;
+  older.sources = current.sources;
+  older.daily.push(overlapping.daily[0]);
+
+  const merged = mergeUsageDatasets([current, older], {
     from: null,
     to: null,
     timezone: "Europe/Paris",
   });
 
-  expect(merged.summary.localKnownTokens).toBe(100);
+  expect(merged.daily.map(({ date, localTokens }) => [date, localTokens.totalTokens])).toEqual([
+    ["2026-09-30", 40],
+    ["2026-10-01", 100],
+  ]);
+  expect(merged.summary.localKnownTokens).toBe(140);
   expect(merged.local.distinctSessions).toBe(1);
   expect(merged.sources).toHaveLength(1);
   expect(merged.local.merge).toEqual({
@@ -451,7 +463,7 @@ test("mergeUsageDatasets rejects unsupported date filtering and incompatible tim
   ).toThrow("Usage JSON timezone America/New_York does not match Europe/Paris");
 });
 
-test("generate rebuilds every report artifact from usage JSON without a Codex home", async () => {
+test("generate rebuilds portable data and exports the selected chart as SVG and PNG", async () => {
   const root = join(tmpdir(), `codex-usage-json-cli-${crypto.randomUUID()}`);
   const outDir = join(root, "report");
   const inputPath = join(root, "usage-data.json");
@@ -469,7 +481,7 @@ test("generate rebuilds every report artifact from usage JSON without a Codex ho
       "src/cli.ts",
       "generate",
       "--no-auto-discovery",
-      "--no-platform-analytics",
+      "--no-api",
       "--usage-json",
       inputPath,
       "--payments-json",
@@ -478,6 +490,8 @@ test("generate rebuilds every report artifact from usage JSON without a Codex ho
       outDir,
       "--pricing-source",
       "bundled",
+      "--sections",
+      "roi",
       "--silent",
     ],
     cwd: resolve(import.meta.dir, ".."),
@@ -487,23 +501,13 @@ test("generate rebuilds every report artifact from usage JSON without a Codex ho
 
   expect(child.exitCode, `${child.stdout.toString()}\n${child.stderr.toString()}`).toBe(0);
 
-  for (const file of [
-    "usage-data.json",
-    "cost-estimate.csv",
-    "usage-report.html",
-    "heatmap-daily.svg",
-    "heatmap-daily.png",
-    "bar-daily.svg",
-    "bar-daily.png",
-    "area-daily.svg",
-    "area-daily.png",
-    "roi.svg",
-    "roi.png",
-    "skills-plugins-pie.svg",
-    "skills-plugins-pie.png",
-  ]) {
-    expect(existsSync(join(outDir, file)), file).toBe(true);
-  }
+  const svg = readFileSync(join(outDir, "roi.svg"), "utf8");
+  expect(svg).toContain("Amount paid");
+  expect(readFileSync(join(outDir, "roi.png")).subarray(0, 8).toString("hex"))
+    .toBe("89504e470d0a1a0a");
+  expect(readFileSync(join(outDir, "usage-report.html"), "utf8")).toContain('id="roiChart"');
+  expect(existsSync(join(outDir, "cost-estimate.csv"))).toBe(true);
+  expect(existsSync(join(outDir, "heatmap-daily.svg"))).toBe(false);
 
   const rebuilt = JSON.parse(readFileSync(join(outDir, "usage-data.json"), "utf8")) as UsageDataset;
   expect(rebuilt.summary.localKnownTokens).toBe(100);

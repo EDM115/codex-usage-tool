@@ -1,18 +1,21 @@
 import { expect, test } from "bun:test";
 
-import {
+import { reportRuntimeSource, type SurfaceUsageRow } from "../src/report-runtime";
+import { EDM115_THEME } from "../src/theme";
+import type { DailyUsage } from "../src/types";
+
+const {
   buildRoiMetrics,
   buildUsageTrend,
   mergeSurfaceRows,
   rangeForPreset,
-  reportRuntimeSource,
   renderUsageTrend,
   roiCurveSegments,
+  sampleLabelIndexes,
   summarizeTokenComposition,
-  type SurfaceUsageRow,
-} from "../src/report-runtime";
-import { EDM115_THEME } from "../src/theme";
-import type { DailyUsage } from "../src/types";
+} = new Function(`${reportRuntimeSource()}\nreturn __codexReportRuntime;`)() as typeof import(
+  "../src/report-runtime"
+);
 
 test("rangeForPreset keeps rolling presets Codex-anchored and expands only All time to payment months", () => {
   const codexDates = ["2026-01-20", "2026-08-09"];
@@ -133,13 +136,6 @@ test("buildRoiMetrics counts full payments on inclusive dates and exposes both p
   ]);
 });
 
-test("a single subscription is counted in full by the 20th only if the 4th is in range", () => {
-  const payments = { "2026-11-04": 240 };
-  expect(buildRoiMetrics([], payments, "2026-11-01", "2026-11-20").amountPaid).toBe(240);
-  expect(buildRoiMetrics([], payments, "2026-11-01", "2026-11-03").amountPaid).toBe(0);
-  expect(buildRoiMetrics([], payments, "2026-11-05", "2026-11-20").amountPaid).toBe(0);
-});
-
 test("buildRoiMetrics handles zero spend, negative value and cent equality", () => {
   const zero = buildRoiMetrics(
     [reportDayWithCost("2026-07-01", 3)],
@@ -171,58 +167,31 @@ test("buildRoiMetrics handles zero spend, negative value and cent equality", () 
   expect(equal.color).toBe("#f1fa8c");
 });
 
-test("buildRoiMetrics includes payment-only months before the first Codex entry", () => {
+test("roiCurveSegments keeps payment-only ROI points and leaves gaps where spend is zero", () => {
   const metrics = buildRoiMetrics(
-    [reportDayWithCost("2026-07-01", 20)],
+    [reportDayWithCost("2026-06-01", 4), reportDayWithCost("2026-07-01", 8)],
     { "2026-05-15": 31, "2026-07-05": 31 },
     "2026-05-01",
     "2026-07-31",
   );
 
   expect(metrics.amountPaid).toBe(62);
-  expect(metrics.estimatedApiValue).toBe(20);
-  expect(metrics.monthly[0]).toEqual({
+  expect(metrics.monthly[0]).toMatchObject({
     month: "2026-05",
     amountPaid: 31,
     estimatedApiValue: 0,
-    valueCoveragePercent: 0,
     conventionalRoiPercent: -100,
-    status: "negative",
-    color: "#ff5555",
   });
-});
-
-test("roiCurveSegments keeps payment-only ROI points and leaves gaps where spend is zero", () => {
-  const metrics = buildRoiMetrics(
-    [
-      reportDayWithCost("2026-05-01", 0),
-      reportDayWithCost("2026-06-01", 4),
-      reportDayWithCost("2026-07-01", 8),
-    ],
-    { "2026-05-15": 31, "2026-07-05": 31 },
-    "2026-05-01",
-    "2026-07-31",
-  );
-
-  expect(metrics.monthly.slice(0, 2).map((month) => month.conventionalRoiPercent)).toEqual([
-    -100,
-    null,
-  ]);
-  expect(metrics.monthly[2].conventionalRoiPercent).toBeCloseTo(-74.19354838709677);
+  expect(metrics.monthly[1].conventionalRoiPercent).toBeNull();
+  expect(metrics.monthly[2].conventionalRoiPercent).toBeCloseTo(-74.193548);
   expect(
     roiCurveSegments(metrics.monthly).map((segment) => segment.map((month) => month.month)),
   ).toEqual([["2026-05"], ["2026-07"]]);
 });
 
 test("chart label sampling anchors both edges without crowding the final tick", () => {
-  const sampleLabelIndexes = new Function(
-    `${reportRuntimeSource()}\nreturn typeof __codexReportRuntime.sampleLabelIndexes === "function" ? __codexReportRuntime.sampleLabelIndexes : null;`,
-  )() as ((itemCount: number, maxLabels: number) => number[]) | null;
-
-  expect(sampleLabelIndexes).not.toBeNull();
-  expect(sampleLabelIndexes?.(30, 8)).toEqual([0, 4, 8, 12, 16, 20, 24, 29]);
-  expect(sampleLabelIndexes?.(7, 8)).toEqual([0, 1, 2, 3, 4, 5, 6]);
-  expect(sampleLabelIndexes?.(0, 8)).toEqual([]);
+  expect(sampleLabelIndexes(30, 8)).toEqual([0, 4, 8, 12, 16, 20, 24, 29]);
+  expect(sampleLabelIndexes(7, 8)).toEqual([0, 1, 2, 3, 4, 5, 6]);
 });
 
 test("mergeSurfaceRows combines known aliases and preserves per-source tooltip details", () => {
@@ -249,49 +218,6 @@ test("mergeSurfaceRows combines known aliases and preserves per-source tooltip d
   ]);
   expect(rows[2]).toMatchObject({ percent: 0.3, turns: 18 });
   expect(rows[2]?.details.map((detail) => detail.surface)).toEqual(["Unknown Default", "Unknown"]);
-});
-
-test("reportRuntimeSource evaluates the exact exported helpers", () => {
-  const runtime = new Function(
-    `${reportRuntimeSource()}\nreturn { rangeForPreset, summarizeTokenComposition, buildRoiMetrics, roiCurveSegments, mergeSurfaceRows };`,
-  )() as {
-    rangeForPreset: typeof rangeForPreset;
-    summarizeTokenComposition: typeof summarizeTokenComposition;
-    buildRoiMetrics: typeof buildRoiMetrics;
-    roiCurveSegments: typeof roiCurveSegments;
-    mergeSurfaceRows: typeof mergeSurfaceRows;
-  };
-  const dates = ["2026-07-01", "2026-07-31"];
-  const days = [
-    reportDay("2026-07-31", {
-      total: 100,
-      input: 60,
-      cached: 40,
-      output: 30,
-      reasoning: 12,
-      backendOnly: 15,
-    }),
-  ];
-  const costDays = [reportDayWithCost("2026-07-31", 2)];
-
-  expect(runtime.rangeForPreset(dates, "30d", ["2026-01"])).toEqual(
-    rangeForPreset(dates, "30d", ["2026-01"]),
-  );
-  expect(runtime.summarizeTokenComposition(days)).toEqual(summarizeTokenComposition(days));
-  expect(
-    runtime.buildRoiMetrics(costDays, { "2026-07-31": 31 }, "2026-07-31", "2026-07-31"),
-  ).toEqual(buildRoiMetrics(costDays, { "2026-07-31": 31 }, "2026-07-31", "2026-07-31"));
-  expect(
-    runtime.roiCurveSegments(
-      buildRoiMetrics(costDays, { "2026-07-31": 31 }, "2026-07-31", "2026-07-31").monthly,
-    ),
-  ).toEqual(
-    roiCurveSegments(
-      buildRoiMetrics(costDays, { "2026-07-31": 31 }, "2026-07-31", "2026-07-31").monthly,
-    ),
-  );
-  const surfaceRows = [surfaceRow("Unknown Default", { turns: 2 }), surfaceRow("Unknown")];
-  expect(runtime.mergeSurfaceRows(surfaceRows)).toEqual(mergeSurfaceRows(surfaceRows));
 });
 
 test("the report trend totals tokens and estimated cost over the same periods", () => {

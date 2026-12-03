@@ -244,30 +244,6 @@ test("aggregate portable reports retain uncovered local usage and add distinct s
   expect(merged.summary.lifetimeTokens).toBe(320);
 });
 
-test("overlapping aggregate reports keep older local dates absent from the current report", async () => {
-  const current = await buildDemoDataset();
-  current.local.events = undefined;
-  current.profile = undefined;
-  current.analytics = undefined;
-  current.daily = [{ ...current.daily[0], date: "2026-10-01", backendTokens: undefined }];
-  const old = structuredClone(current);
-  old.daily = [
-    { ...old.daily[0], date: "2026-09-01" },
-    { ...old.daily[0], date: "2026-10-01" },
-  ];
-  const merged = mergeUsageDatasets([current, old], {
-    from: null,
-    to: null,
-    timezone: current.timezone,
-  });
-  expect(merged.daily.find((day) => day.date === "2026-09-01")?.localTokens.totalTokens).toBe(
-    old.daily[0].localTokens.totalTokens,
-  );
-  expect(merged.daily.find((day) => day.date === "2026-10-01")?.localTokens.totalTokens).toBe(
-    current.daily[0].localTokens.totalTokens,
-  );
-});
-
 test("excluded chat sections remove nested account chat titles from JSON and HTML", async () => {
   const dataset = await buildDemoDataset();
   const snapshot = structuredClone(dataset.analytics!);

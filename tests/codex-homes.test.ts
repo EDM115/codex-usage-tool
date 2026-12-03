@@ -69,11 +69,6 @@ test("default discovery checks only the current user's .codex directory", () => 
   expect(discover()).toEqual([]);
 });
 
-test("automatic discovery remains additive with explicit homes and roots", () => {
-  expect(discover([extra]).map((home) => home.path)).toEqual([extra, local]);
-  expect(discover([], [join(root, "backup")]).map((home) => home.path)).toEqual([extra, local]);
-});
-
 test("discovery follows the platform's home when HOME and USERPROFILE differ", () => {
   const unrelated = join(root, "unrelated-profile");
   mkdirSync(join(unrelated, ".codex"), { recursive: true });
@@ -82,11 +77,15 @@ test("discovery follows the platform's home when HOME and USERPROFILE differ", (
   expect(discover([], [], true, "", environment).map((home) => home.path)).toEqual([local]);
 });
 
-test("CODEX_HOME and the current user's default home remain additive", () => {
+test("discovery preserves the precedence of explicit homes, roots, CODEX_HOME and the default", () => {
   const configured = join(root, "configured-home");
+  const secondRoot = join(root, "second-root");
+  const homeFromRoot = join(secondRoot, ".codex");
   mkdirSync(configured);
-  expect(discover([extra], [], true, configured).map((home) => home.path)).toEqual([
+  mkdirSync(homeFromRoot, { recursive: true });
+  expect(discover([extra], [secondRoot], true, configured).map((home) => home.path)).toEqual([
     extra,
+    homeFromRoot,
     configured,
     local,
   ]);

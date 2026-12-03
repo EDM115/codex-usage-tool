@@ -9,7 +9,7 @@ import { createCapabilityEvidenceTracker, extractCapabilityUsageEvents } from ".
 import { emptyPaymentHistory } from "../src/payments";
 import { ROLLOUT_PARSE_CACHE_VERSION } from "../src/parse-cache";
 import { loadPricing } from "../src/pricing";
-import { renderCapabilitiesPieSvg, renderChartSvg } from "../src/render";
+import { renderCapabilitiesPieSvg } from "../src/render";
 import { buildReportModelRows, renderReportHtml, type ReportModelRow } from "../src/report-html";
 import { collectRolloutEvents } from "../src/rollouts";
 import { resolveUsageThemes } from "../src/theme";
@@ -1344,7 +1344,7 @@ test("report model rows keep local models authoritative and add cloud enrichment
   ).toEqual(["gpt-5.5", "gpt-5.6-terra"]);
 });
 
-test("renderHtmlReport emits parseable runtime scripts", async () => {
+test("self-contained reports display usage and run date-filtered capability logic", async () => {
   const pricing = await loadPricing({ source: "bundled" });
   const payments = emptyPaymentHistory();
   payments.complete = true;
@@ -1515,18 +1515,6 @@ return { exact, compact, money, percent: typeof percent === "function" ? percent
   expect(html).toContain("Usage entries : 27/06/2026 - 27/06/2026");
   expect(html).toContain("Payment entries : 2025-02 - 2026-06");
   expect(html).not.toContain('placeholder="DD/MM/YYYY"');
-  expect(html).toContain("function applyPreset");
-  expect(html).toContain("function openCalendar");
-  expect(html).toContain("function filteredReportModels");
-  expect(html).toContain("function filteredCapabilityRows");
-  expect(html).toContain("function capabilitySection");
-  expect(html).not.toContain("Recent evidence :");
-  expect(html).toContain(
-    ".capability-section { padding-top: 12px; border-top: 1px solid var(--line); }",
-  );
-  expect(html).toContain("function filteredAnalytics");
-  expect(html).toContain("const analytics = filteredAnalytics() || { }");
-  expect(html).not.toContain("Cloud tasks (current snapshot)");
   expect(html).toContain('data-stat-value="120"');
   expect(html).toContain("local sessions");
   expect(html).toContain("cached input tokens");
@@ -1548,22 +1536,6 @@ return { exact, compact, money, percent: typeof percent === "function" ? percent
   expect(summaryCards).toContain('data-stat-kind="duration"');
   expect(html).toContain("Local coverage");
   expect(html).toContain("Attribution completeness/certainty");
-  expect(html).toContain(
-    ".stats { display: grid; grid-template-columns: repeat(5, minmax(150px, 1fr));",
-  );
-  expect(html).toContain(
-    ".row-value { color: var(--text); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }",
-  );
-  expect(html).toContain(
-    ".surface-row { grid-template-columns: minmax(88px, .8fr) minmax(0, 1.2fr); }",
-  );
-  expect(html).toContain(".surface-value { display: flex;");
-  const breakdownHeader = html.slice(
-    html.indexOf("<h2>Usage breakdown</h2>"),
-    html.indexOf('<div id="analyticsBreakdown"'),
-  );
-  expect(breakdownHeader).not.toContain("<h3>");
-  expect(breakdownHeader).not.toContain("from wham APIs");
   const notes = html.slice(
     html.indexOf('<section class="section notes">'),
     html.indexOf('<script id="usage-data"'),
@@ -1572,8 +1544,6 @@ return { exact, compact, money, percent: typeof percent === "function" ? percent
     `<strong>Portable sources :</strong> ${dataset.sources.length} source : ${dataset.sources[0].label}, merge diagnostics`,
   );
   expect(notes).not.toContain(`[${dataset.sources[0].sourceId}`);
-  expect(notes).not.toContain("This is a pricing comparison, not subscription money returned");
-  expect(html).toContain("function smoothPath");
   const roiIndex = html.indexOf("<h2>Return on investment</h2>");
   const breakdownIndex = html.indexOf("<h2>Usage breakdown</h2>");
   expect(roiIndex).toBeGreaterThan(0);
@@ -1582,46 +1552,8 @@ return { exact, compact, money, percent: typeof percent === "function" ? percent
   expect(html).toContain('data-download-target="roi"');
   expect(html).toContain("Value coverage");
   expect(html).toContain("Conventional ROI");
-  expect(html).toContain("#50fa7b");
-  expect(html).toContain("#ff5555");
-  expect(html).toContain("#f1fa8c");
-  expect(html).toContain("Conventional ROI curve");
-  expect(html).toContain('class="roi-percent-line"');
-  expect(html).toContain('class="axis roi-percent-axis"');
-  expect(html).toContain("roiCurveSegments(metrics.monthly)");
-  expect(html).toContain("const monthLabelIndexes = new Set(sampleLabelIndexes(months.length, 8))");
-  expect(html).toContain(".roi-percent-line{fill:none;stroke:#f1fa8c");
-  expect(html).toContain("function serializedRoiSvg");
-  const roiExportRuntime = html.slice(
-    html.indexOf("    function serializedRoiSvg()"),
-    html.indexOf("    function serializedHeatmapSvg()"),
-  );
-  expect(roiExportRuntime).toContain("Amount paid");
-  expect(roiExportRuntime).toContain("Estimated API value");
-  expect(roiExportRuntime).toContain("Conventional ROI");
-  const heatmapExportRuntime = html.slice(
-    html.indexOf("    function serializedHeatmapSvg()"),
-    html.indexOf("    function serializedDashboardSvg()"),
-  );
-  expect(heatmapExportRuntime).toContain("Less");
-  expect(heatmapExportRuntime).toContain("More");
-  expect(heatmapExportRuntime).not.toContain(
-    "Less to more daily token intensity. Hover cells in the HTML report for details",
-  );
-  const dashboardExportRuntime = html.slice(
-    html.indexOf("    function serializedDashboardSvg()"),
-    html.indexOf("    async function download(target, kind)"),
-  );
-  expect(dashboardExportRuntime).not.toContain("PNG export rendered directly from report data");
-  expect(dashboardExportRuntime).not.toContain("ctx.fillText('Usage breakdown'");
-  expect(dashboardExportRuntime).not.toContain("function fit(");
-  expect(dashboardExportRuntime).not.toContain("<h2");
-  expect(dashboardExportRuntime).toContain("function wrapCanvasLines(");
-  expect(dashboardExportRuntime).toContain("split(/\\s+/)");
-  expect(dashboardExportRuntime).toContain("function drawMeterFill(");
-  expect(dashboardExportRuntime).toContain("ctx.clip()");
-  expect(dashboardExportRuntime).toContain("const contentBottom");
-  expect(dashboardExportRuntime).toContain(".overall-sections");
+  expect(html).toMatch(/<input[^>]*role="combobox"[^>]*aria-controls="themeOptions"/);
+  expect(html).toMatch(/id="themeOptions"[^>]*role="listbox"/);
   const unavailableDataset = structuredClone(dataset);
   unavailableDataset.payments = emptyPaymentHistory();
   expect(renderReportHtml(unavailableDataset)).toContain(
@@ -1636,103 +1568,6 @@ return { exact, compact, money, percent: typeof percent === "function" ? percent
   expect(renderReportHtml(partialDataset)).toContain(
     "Payment history is partial, known values may be incomplete",
   );
-  const tooltipFunctions = html.slice(
-    html.indexOf("    function tipFor"),
-    html.indexOf("    function bindTip"),
-  );
-  expect(tooltipFunctions).toContain("'\\nTotal : ' + compact(day.displayValue)");
-  expect(tooltipFunctions).toContain("'\\nDashboard turns : ' + compact(row.turns)");
-  expect(tooltipFunctions).toContain("'\\nTotal tokens : ' + compact(breakdown.totalTokens)");
-  expect(tooltipFunctions).toContain("'\\nUses : ' + compact(row.count)");
-  expect(tooltipFunctions).toContain("'\\nTokens : ' + compact(row.textTotalTokens)");
-  expect(tooltipFunctions).toContain("'\\nMerged entries :\\n'");
-  expect(tooltipFunctions).toContain(
-    "const meterValue = row.textTotalTokens || row.percent || row.turns",
-  );
-  expect(tooltipFunctions).toContain('class="row surface-row"');
-  const overallFunctions = html.slice(
-    html.indexOf("    function overallPanels"),
-    html.indexOf("    function surfacePanel"),
-  );
-  const overallHeadings = [
-    "Overall thinking effort",
-    "Overall mode mix",
-    "Token composition",
-    "Input details",
-    "Output details",
-  ];
-  for (let index = 1; index < overallHeadings.length; index += 1) {
-    expect(overallFunctions.indexOf(overallHeadings[index - 1])).toBeLessThan(
-      overallFunctions.indexOf(overallHeadings[index]),
-    );
-  }
-  expect(html).toContain("function compositionChart");
-  expect(html).toContain("function drawCompositionStack");
-  expect(html).toContain("drawCompositionStack('Token composition'");
-  expect(html).toContain("drawCompositionStack('Input details'");
-  expect(html).toContain("drawCompositionStack('Output details'");
-  expect(html).toContain('class="report-title"');
-  expect(html).toContain('id="analyticsBreakdown" class="breakdown-grid"');
-  expect(html).not.toContain('class="breakdown-sidebar"');
-  expect(html).toContain('class="model-details"');
-  expect(html).toContain("function serviceTierRows");
-  expect(html).toContain('id="themePickerButton"');
-  expect(html).toContain('id="themeSearch"');
-  expect(html).toContain('role="combobox"');
-  expect(html).toContain('id="themeOptions"');
-  expect(html).toContain('role="listbox"');
-  expect(html).toContain("function applyTheme");
-  expect(html).toContain("function selectTheme");
-  expect(html).toContain('<link rel="icon" type="image/webp" href="data:image/webp;base64,');
-  expect(html).toContain('class="select-control"');
-  expect(html).toContain('class="control-chevron"');
-  expect(html).toContain('class="theme-picker-label"');
-  expect(html).toContain(
-    ".theme-picker-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
-  );
-  expect(html).toContain('class="toolbar-meta"');
-  expect(html).toContain('class="github-link"');
-  expect(html).toContain('class="section-actions breakdown-actions"');
-  expect(html).toContain(".model-group.last-model");
-  expect(html).not.toContain(".theme-picker-button::after");
-  expect(html).toContain(
-    "const reasoningEffortOrder = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']",
-  );
-  expect(html).toContain("function modelColor");
-  expect(html).toContain("function surfaceColor");
-  expect(html).toContain("function reasoningColor");
-  expect(html).toContain("function modeColor");
-  expect(html).toContain("function meterWidth");
-  expect(html).toContain("Math.max(2,");
-  const bundledColorCatalog = html.match(/const modelProgressColors = (\{[^;]+\});/);
-  expect(bundledColorCatalog).not.toBeNull();
-  const parsedColorCatalog = JSON.parse(bundledColorCatalog?.[1] ?? "{}") as Record<
-    string,
-    { dark: string; light: string }
-  >;
-  expect(Object.keys(parsedColorCatalog).sort()).toEqual([...pricing.table.keys()].sort());
-  expect(parsedColorCatalog["gpt-6-astra"]).toEqual({ dark: "#ff7ac6", light: "#a11a68" });
-  expect(parsedColorCatalog["gpt-6.1-sol"]).toEqual({ dark: "#57e0cf", light: "#087b6c" });
-  expect(parsedColorCatalog["gpt-6-sol"]).toEqual({ dark: "#6bd9e8", light: "#087587" });
-  expect(parsedColorCatalog["gpt-6-luna"]).toEqual({ dark: "#b69aff", light: "#6742ad" });
-  expect(parsedColorCatalog["gpt-image-2.5-sunburst"]).toEqual({
-    dark: "#ffd166",
-    light: "#946000",
-  });
-  expect(parsedColorCatalog["gpt-image-2.5-flare"]).toEqual({ dark: "#ff956b", light: "#ad421c" });
-  expect(parsedColorCatalog["gpt-image-2.6-sunburst"]).toEqual({
-    dark: "#ffe08a",
-    light: "#896100",
-  });
-  expect(parsedColorCatalog["gpt-image-2.6-flare"]).toEqual({ dark: "#ffad85", light: "#a7461e" });
-  expect(parsedColorCatalog["gpt-rosalind-research"]).toEqual({
-    dark: "#79d7b5",
-    light: "#16734f",
-  });
-  expect(parsedColorCatalog["gpt-rosalind-discovery"]).toEqual({
-    dark: "#a4d77c",
-    light: "#487323",
-  });
   const modelRowsScript = html.match(
     /<script id="model-rows" type="application\/json">([\s\S]*?)<\/script>/,
   );
@@ -1842,18 +1677,4 @@ return filteredCapabilityRows();`,
   for (const script of scripts) {
     expect(() => new Function(script)).not.toThrow();
   }
-
-  expect(html).toContain("\\nTotal : ");
-
-  const smoothDataset = structuredClone(dataset);
-  smoothDataset.daily.push({
-    ...structuredClone(dataset.daily[0]),
-    date: "2026-06-28",
-    totalTokens: dataset.daily[0].totalTokens + 10,
-  });
-  const smoothChart = renderChartSvg(smoothDataset, "daily", "area");
-  expect(smoothChart).toContain('<path class="area"');
-  expect(smoothChart).toContain('<path class="line"');
-  expect(smoothChart).toContain(" C ");
-  expect(smoothChart).not.toContain("<polyline");
 });

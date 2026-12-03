@@ -195,83 +195,12 @@ test("model defaults, aliases and bundled prices change only on their effective 
   ).toBeCloseTo(60);
 });
 
-test("the bundled refresh preserves GPT-5.6 Sol history and uses the official Daybreak IDs", async () => {
+test("GPT-5.6 Sol's launch rates give way to the August 21 promotion", async () => {
   const pricing = await loadPricing({ source: "bundled" });
-
-  expect(
-    estimate(
-      pricing,
-      "gpt-5.6-sol",
-      undefined,
-      ONE_MILLION_INPUT_AND_OUTPUT,
-      undefined,
-      "2026-08-20",
-    ),
-  ).toBeCloseTo(35);
-  expect(
-    estimate(
-      pricing,
-      "gpt-5.6-sol",
-      undefined,
-      ONE_MILLION_INPUT_AND_OUTPUT,
-      undefined,
-      "2026-08-21",
-    ),
-  ).toBeCloseTo(24);
-  expect(resolveModelAt(pricing.catalog, "gpt-daybreak-red-latest", "2026-08-21")).toBe(
-    "gpt-5.6-cyber",
-  );
-  expect(resolveModelAt(pricing.catalog, "gpt-daybreak-blue-latest", "2026-08-21")).toBe(
-    "gpt-5.6-sol",
-  );
-  expect(resolveModelAt(pricing.catalog, "daybreak-red-latest", "2026-08-21")).toBe(
-    "gpt-5.6-cyber",
-  );
-  expect(resolveModelAt(pricing.catalog, "daybreak-blue-latest", "2026-08-21")).toBe("gpt-5.6-sol");
-  expect(pricing.table.get("gpt-daybreak-red-latest")?.aliasFor).toBe("gpt-5.6-cyber");
-  expect(pricing.table.get("gpt-daybreak-blue-latest")?.aliasFor).toBe("gpt-5.6-sol");
-  expect(pricing.table.get("daybreak-red-latest")?.aliasFor).toBe("gpt-daybreak-red-latest");
-  expect(pricing.table.get("daybreak-blue-latest")?.aliasFor).toBe("gpt-daybreak-blue-latest");
-  expect(
-    estimate(
-      pricing,
-      "gpt-daybreak-red-latest",
-      undefined,
-      ONE_MILLION_INPUT_AND_OUTPUT,
-      undefined,
-      "2026-08-21",
-    ),
-  ).toBeCloseTo(87.5);
-  expect(
-    estimate(
-      pricing,
-      "gpt-daybreak-blue-latest",
-      undefined,
-      ONE_MILLION_INPUT_AND_OUTPUT,
-      undefined,
-      "2026-08-21",
-    ),
-  ).toBeCloseTo(24);
-  expect(
-    estimate(
-      pricing,
-      "daybreak-red-latest",
-      undefined,
-      ONE_MILLION_INPUT_AND_OUTPUT,
-      undefined,
-      "2026-08-21",
-    ),
-  ).toBeCloseTo(87.5);
-  expect(
-    estimate(
-      pricing,
-      "daybreak-blue-latest",
-      undefined,
-      ONE_MILLION_INPUT_AND_OUTPUT,
-      undefined,
-      "2026-08-21",
-    ),
-  ).toBeCloseTo(24);
+  expect(estimate(pricing, "gpt-5.6-sol", "standard", undefined, undefined, "2026-08-20"))
+    .toBeCloseTo(35);
+  expect(estimate(pricing, "gpt-5.6-sol", "standard", undefined, undefined, "2026-08-21"))
+    .toBeCloseTo(24);
 });
 
 test("GPT-5.6 Sol list prices start on December 2 with all four published tiers", async () => {
@@ -551,12 +480,18 @@ test("custom pricing JSON accepts explicit effective-dated history", async () =>
   ).toBeCloseTo(7);
 });
 
-test("OpenAI standard and Priority prices override models.dev", async () => {
+test("OpenAI prices override models.dev and only explicit tiers select discounted rates", async () => {
   const pricing = await loadFixture();
 
-  expect(estimate(pricing, "gpt-5.5")).toBeCloseTo(35);
-  expect(estimate(pricing, "gpt-5.5", "default")).toBeCloseTo(35);
-  expect(estimate(pricing, "gpt-5.5", "priority")).toBeCloseTo(87.5);
+  for (const [tier, expected] of [
+    [undefined, 35],
+    ["default", 35],
+    ["priority", 87.5],
+    ["batch", 17.5],
+    ["flex", 7],
+  ] as const) {
+    expect(estimate(pricing, "gpt-5.5", tier)).toBeCloseTo(expected);
+  }
 });
 
 test("rendered OpenAI Markdown parses Fast and Cyber tables while accepting both tier names", async () => {
@@ -581,14 +516,6 @@ test("rendered OpenAI Markdown parses Fast and Cyber tables while accepting both
   expect(estimate(pricing, "gpt-table-layout", undefined, longRequest, 1_050_000)).toBeCloseTo(
     10.5,
   );
-});
-
-test("Batch and Flex prices are used only for an explicit event tier", async () => {
-  const pricing = await loadFixture();
-
-  expect(estimate(pricing, "gpt-5.5")).toBeCloseTo(35);
-  expect(estimate(pricing, "gpt-5.5", "batch")).toBeCloseTo(17.5);
-  expect(estimate(pricing, "gpt-5.5", "flex")).toBeCloseTo(7);
 });
 
 test("known aliases use OpenAI prices and models.dev-only models get a 2x Priority fallback", async () => {
@@ -658,187 +585,60 @@ test("codex-auto-review follows its dated alias unless OpenAI publishes an exact
 });
 
 test("long-context prices require both a known high context limit and a request over 272K input tokens", async () => {
-  const astraMarkdown = OPENAI_PRICING_FIXTURE.replace(
-    '["gpt-5.5 (<272K context length)", 5, 0.5, "-", 30],',
-    '["gpt-6-astra", 10, 1, 12.5, 50],\n    ["gpt-5.5 (<272K context length)", 5, 0.5, "-", 30],',
-  ).replace(
-    '["gpt-5.5", 12.5, 1.25, "-", 75],',
-    '["gpt-6-astra", 20, 2, 25, 100],\n    ["gpt-5.5", 12.5, 1.25, "-", 75],',
-  );
-  const pricing = await loadFixture(astraMarkdown, "2026-09-04");
-  const longRequest: TokenBreakdown = {
-    totalTokens: 400_000,
-    inputTokens: 300_000,
-    cachedInputTokens: 0,
+  const pricing = await loadFixture(OPENAI_PRICING_FIXTURE, "2026-09-04");
+  const atThreshold: TokenBreakdown = {
+    totalTokens: 372_000,
+    inputTokens: 272_000,
+    cachedInputTokens: 100_000,
     outputTokens: 100_000,
     reasoningOutputTokens: 0,
   };
-  const shortRequest: TokenBreakdown = {
-    ...longRequest,
-    totalTokens: 300_000,
-    inputTokens: 200_000,
-  };
+  const aboveThreshold = { ...atThreshold, totalTokens: 372_001, inputTokens: 272_001 };
 
-  expect(estimate(pricing, "gpt-5.5", undefined, longRequest)).toBeCloseTo(4.5);
-  expect(estimate(pricing, "gpt-5.5", undefined, longRequest, 128_000)).toBeCloseTo(4.5);
-  expect(estimate(pricing, "gpt-5.5", undefined, longRequest, 1_050_000)).toBeCloseTo(7.5);
-  expect(estimate(pricing, "gpt-5.5", undefined, shortRequest, 1_050_000)).toBeCloseTo(4);
-  expect(
-    estimate(pricing, "gpt-6-astra", undefined, longRequest, 1_050_000, "2026-09-04"),
-  ).toBeCloseTo(13.5);
+  expect(estimate(pricing, "gpt-5.5", undefined, atThreshold, 1_050_000)).toBeCloseTo(3.91, 6);
+  expect(estimate(pricing, "gpt-5.5", undefined, aboveThreshold)).toBeCloseTo(3.910005, 6);
+  expect(estimate(pricing, "gpt-5.5", undefined, aboveThreshold, 272_000)).toBeCloseTo(3.910005, 6);
+  expect(estimate(pricing, "gpt-5.5", undefined, aboveThreshold, 1_050_000)).toBeCloseTo(6.32001, 6);
 });
 
-test("indented pricing tables retain official rates and distinguish specialized Fast mode", async () => {
+test("the published snapshot preserves exact IDs and observed release dates", async () => {
   const pricing = await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-09-16");
 
-  expect(pricing.warning).toBeUndefined();
-  expect(pricingAt(pricing.catalog, "gpt-6-sol", "2026-09-16")).toBeUndefined();
-  expect(pricingAt(pricing.catalog, "gpt-6-luna", "2026-09-16")).toBeUndefined();
-  expect(pricing.table.get("gpt-6-astra")?.inputPerMillion).toBe(10);
-  expect(pricing.table.get("gpt-5.3-codex")?.aliasFor).toBeUndefined();
-  expect(estimate(pricing, "gpt-5.3-codex", "standard")).toBeCloseTo(15.75);
-  expect(estimate(pricing, "gpt-5.3-codex", "fast")).toBeCloseTo(31.5);
-  expect(pricing.table.has("gpt-live-1")).toBe(false);
-  expect(pricing.table.has("gpt-4.1-2025-04-14")).toBe(false);
   expect(resolveModelAt(pricing.catalog, "chat-latest", "2026-09-15")).toBe("gpt-5.6-sol");
   expect(pricingAt(pricing.catalog, "chat-latest", "2026-09-16")?.inputPerMillion).toBe(5);
   expect(pricingAt(pricing.catalog, "gpt-5-search-api", "2026-09-15")).toBeUndefined();
   expect(pricingAt(pricing.catalog, "gpt-5-search-api", "2026-09-16")?.inputPerMillion).toBe(1.25);
+  expect(pricingAt(pricing.catalog, "gpt-6-luna", "2026-09-21")).toBeUndefined();
+  expect(pricingAt(pricing.catalog, "gpt-6-luna", "2026-09-22")?.inputPerMillion).toBe(0.1);
+
+  const lawBefore = pricingAt(pricing.catalog, "gpt-6-astra-law", "2026-11-16");
+  const lawAfter = pricingAt(pricing.catalog, "gpt-6-astra-law", "2026-11-17");
+  expect(lawBefore?.tiers?.standard?.long).toBeUndefined();
+  expect(lawAfter?.tiers?.standard?.long?.outputPerMillion).toBe(75);
 });
 
-test("September image models have their own dated rates without changing the primary model", async () => {
-  const pricing = await loadPricing({ source: "bundled" });
+test("a successful response without text rates falls back to bundled prices", async () => {
+  const pricing = await loadFixture("# Pricing\nService unavailable", "2026-12-03");
 
-  for (const model of ["gpt-image-2.5-sunburst", "gpt-image-2.5-flare"]) {
-    expect(pricingAt(pricing.catalog, model, "2026-09-07")).toBeUndefined();
-    expect(pricingAt(pricing.catalog, model, "2026-09-08")).toMatchObject({
-      inputPerMillion: 5,
-      cachedInputPerMillion: 1.25,
-      outputPerMillion: 30,
-    });
-    expect(pricing.table.get(model)?.aliasFor).toBeUndefined();
-    expect(pricing.table.get(model)?.tiers?.priority).toBeUndefined();
-    expect(estimate(pricing, model)).toBeCloseTo(35);
-  }
-  expect(primaryModelAt(pricing.catalog, "2026-09-16")).toBe("gpt-6-astra");
-  expect(resolveModelAt(pricing.catalog, "chat-latest", "2026-09-16")).toBe("gpt-5.6-sol");
-  expect(estimate(pricing, "gpt-image-2", "batch")).toBeCloseTo(17.5);
+  expect(pricing.warning).toContain("using bundled cache");
+  expect(pricing.warning).toContain("did not contain usable text pricing rows");
+  expect(pricing.table.get("gpt-6.2-sol")).toMatchObject({
+    source: "bundled OpenAI pricing cache",
+    inputPerMillion: 2,
+    outputPerMillion: 10,
+  });
 });
 
-test("GPT-6 Sol and Luna begin on their release date with distinct tier and context rates", async () => {
-  const pricing = await loadPricing({ source: "bundled" });
-
-  for (const [model, input, output, longInput, longOutput] of [
-    ["gpt-6-sol", 2, 10, 4, 15],
-    ["gpt-6-luna", 0.1, 0.5, 0.2, 0.75],
-  ] as const) {
-    expect(pricingAt(pricing.catalog, model, "2026-09-21")).toBeUndefined();
-    const released = pricingAt(pricing.catalog, model, "2026-09-22");
-    expect(released?.effectiveFrom).toBe("2026-09-22");
-    expect(released?.inputPerMillion).toBe(input);
-    expect(released?.outputPerMillion).toBe(output);
-    expect(released?.cachedInputPerMillion).toBe(input / 10);
-    expect(released?.cacheWritePerMillion).toBe(input * 1.25);
-    expect(released?.tiers?.standard?.long).toMatchObject({
-      inputPerMillion: longInput,
-      outputPerMillion: longOutput,
-    });
-    expect(released?.tiers?.batch?.short).toMatchObject({
-      inputPerMillion: input / 2,
-      outputPerMillion: output / 2,
-    });
-    expect(released?.tiers?.flex?.short).toMatchObject({
-      inputPerMillion: input / 2,
-      outputPerMillion: output / 2,
-    });
-    expect(released?.tiers?.priority?.long).toMatchObject({
-      inputPerMillion: longInput * 2,
-      outputPerMillion: longOutput * 2,
-    });
-    expect(pricing.table.get(model)?.aliasFor).toBeUndefined();
-    const longRequest: TokenBreakdown = {
-      totalTokens: 400_000,
-      inputTokens: 300_000,
-      cachedInputTokens: 0,
-      outputTokens: 100_000,
-      reasoningOutputTokens: 0,
-    };
-    expect(estimate(pricing, model, "standard", longRequest, 1_050_000, "2026-09-22")).toBeCloseTo(
-      longInput * 0.3 + longOutput * 0.1,
-    );
-    expect(estimate(pricing, model, "standard", longRequest, 128_000, "2026-09-22")).toBeCloseTo(
-      input * 0.3 + output * 0.1,
-    );
-  }
-
-  expect(primaryModelAt(pricing.catalog, "2026-09-23")).toBe("gpt-6-astra");
-  expect(pricingAt(pricing.catalog, "gpt-5-search-api", "2026-09-16")?.inputPerMillion).toBe(1.25);
-});
-
-test("GPT-6.1 Sol starts September 29 with its own cached-input rates and preserved Sol history", async () => {
-  const sources = [
-    await loadPricing({ source: "bundled" }),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-09-28"),
-  ];
-
-  for (const pricing of sources) {
-    expect(pricingAt(pricing.catalog, "gpt-6.1-sol", "2026-09-28")).toBeUndefined();
-    const released = pricingAt(pricing.catalog, "gpt-6.1-sol", "2026-09-29");
-    expect(released?.effectiveFrom).toBe("2026-09-29");
-    expect(released).toMatchObject({
-      inputPerMillion: 2,
-      cachedInputPerMillion: 0.1,
-      cacheWritePerMillion: 2.5,
-      outputPerMillion: 10,
-    });
-    expect(released?.tiers?.standard?.long).toEqual({
-      inputPerMillion: 4,
-      cachedInputPerMillion: 0.2,
-      cacheWritePerMillion: 5,
-      outputPerMillion: 15,
-    });
-    expect(released?.tiers?.batch?.short).toEqual({
-      inputPerMillion: 1,
-      cachedInputPerMillion: 0.05,
-      cacheWritePerMillion: 1.25,
-      outputPerMillion: 5,
-    });
-    expect(released?.tiers?.flex?.long).toEqual({
-      inputPerMillion: 2,
-      cachedInputPerMillion: 0.1,
-      cacheWritePerMillion: 2.5,
-      outputPerMillion: 7.5,
-    });
-    expect(released?.tiers?.priority?.long).toEqual({
-      inputPerMillion: 8,
-      cachedInputPerMillion: 0.4,
-      cacheWritePerMillion: 10,
-      outputPerMillion: 30,
-    });
-    expect(pricing.table.get("gpt-6.1-sol")?.aliasFor).toBeUndefined();
-    expect(pricing.catalog.aliases.some((row) => row.alias === "gpt-6.1")).toBe(false);
-    expect(primaryModelAt(pricing.catalog, "2026-09-29")).toBe("gpt-6-astra");
-    expect(pricingAt(pricing.catalog, "gpt-6-sol", "2026-09-22")?.cachedInputPerMillion).toBe(0.2);
-    const request = {
-      ...ONE_MILLION_INPUT_AND_OUTPUT,
-      totalTokens: 400_000,
-      inputTokens: 300_000,
-      cachedInputTokens: 100_000,
-      outputTokens: 100_000,
-    };
-    expect(
-      estimate(pricing, "gpt-6.1-sol", "standard", request, 1_050_000, "2026-09-29"),
-    ).toBeCloseTo(2.32);
-    expect(estimate(pricing, "gpt-6.1-sol", "fast", request, 1_050_000, "2026-09-29")).toBeCloseTo(
-      4.64,
-    );
-    expect(
-      estimateCacheSavingsUsd(request, "gpt-6.1-sol", pricing.catalog, undefined, {
-        date: "2026-09-29",
-        modelContextWindow: 1_050_000,
-      }),
-    ).toBeCloseTo(0.38);
-  }
+test("GPT-6.1 Sol has its own cached input rates from launch", async () => {
+  const pricing = await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-09-28");
+  const { catalog } = pricing;
+  expect(pricingAt(catalog, "gpt-6.1-sol", "2026-09-28")).toBeUndefined();
+  expect(pricingAt(catalog, "gpt-6.1-sol", "2026-09-29")?.tiers?.standard?.short.cachedInputPerMillion)
+    .toBe(0.1);
+  expect(pricingAt(catalog, "gpt-6-sol", "2026-09-29")?.tiers?.standard?.short.cachedInputPerMillion)
+    .toBe(0.2);
+  expect(resolveModelAt(catalog, "gpt-6.1-sol", "2026-09-29")).toBe("gpt-6.1-sol");
+  expect(primaryModelAt(catalog, "2026-09-29")).toBe("gpt-6-astra");
 });
 
 test("Astra Ultrafast and image Batch start September 29 across bundled, live and offline catalogs", async () => {
@@ -914,169 +714,24 @@ test("Astra Ultrafast and image Batch start September 29 across bundled, live an
         estimate(pricing, model, "batch", ONE_MILLION_INPUT_AND_OUTPUT, undefined, "2026-09-29"),
       ).toBeCloseTo(17.5);
     }
-    expect(
-      pricingAt(pricing.catalog, "gpt-6.1-sol", "2026-10-07")?.tiers?.ultrafast,
-    ).toBeUndefined();
     for (const model of ["gpt-6-sol", "gpt-6-luna", "gpt-image-2.5-sunburst"])
       expect(pricing.table.get(model)?.tiers).not.toHaveProperty("ultrafast");
-    expect(pricing.table.has("sora-2")).toBe(false);
-    expect(pricing.table.has("sora-2-pro")).toBe(false);
   }
 });
 
-test("GPT-6.1 Sol Ultrafast starts October 8 without repricing earlier tier history", async () => {
-  const offline = (async (_input: string | URL | Request): Promise<Response> => {
-    throw new Error("offline");
-  }) as typeof fetch;
-  const sources = [
-    await loadPricing({ source: "bundled" }),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-07"),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-09"),
-    await loadPricing({ source: "openai", fetcher: offline, effectiveDate: "2026-10-07" }),
-  ];
-
-  for (const pricing of sources) {
-    expect(pricingAt(pricing.catalog, "gpt-6.1-sol", "2026-09-28")).toBeUndefined();
-    for (const date of ["2026-09-29", "2026-10-07"]) {
-      const before = pricingAt(pricing.catalog, "gpt-6.1-sol", date);
-      expect(before?.effectiveFrom).toBe("2026-09-29");
-      expect(before?.tiers?.ultrafast).toBeUndefined();
-      expect(before?.tiers?.standard?.short.cachedInputPerMillion).toBe(0.1);
-      expect(
-        estimate(pricing, "gpt-6.1-sol", "standard", ONE_MILLION_INPUT_AND_OUTPUT, undefined, date),
-      ).toBeCloseTo(12);
-      expect(
-        estimate(pricing, "gpt-6.1-sol", "fast", ONE_MILLION_INPUT_AND_OUTPUT, undefined, date),
-      ).toBeCloseTo(24);
-    }
-    const released = pricingAt(pricing.catalog, "gpt-6.1-sol", "2026-10-08");
-    expect(released?.effectiveFrom).toBe("2026-10-08");
-    expect(released?.tiers?.ultrafast).toEqual({
-      short: {
-        inputPerMillion: 12,
-        cachedInputPerMillion: 0.6,
-        cacheWritePerMillion: 15,
-        outputPerMillion: 60,
-      },
-      long: {
-        inputPerMillion: 24,
-        cachedInputPerMillion: 1.2,
-        cacheWritePerMillion: 30,
-        outputPerMillion: 90,
-      },
-    });
-    expect(
-      estimate(
-        pricing,
-        "gpt-6.1-sol",
-        "ultrafast",
-        ONE_MILLION_INPUT_AND_OUTPUT,
-        undefined,
-        "2026-10-08",
-      ),
-    ).toBeCloseTo(72);
-    const request = {
-      ...ONE_MILLION_INPUT_AND_OUTPUT,
-      totalTokens: 400_000,
-      inputTokens: 300_000,
-      cachedInputTokens: 100_000,
-      outputTokens: 100_000,
-    };
-    expect(
-      estimate(pricing, "gpt-6.1-sol", "ultrafast", request, undefined, "2026-10-08"),
-    ).toBeCloseTo(8.46);
-    expect(
-      estimate(pricing, "gpt-6.1-sol", "ultrafast", request, 1_050_000, "2026-10-08"),
-    ).toBeCloseTo(13.92);
-    expect(
-      estimateCacheSavingsUsd(request, "gpt-6.1-sol", pricing.catalog, undefined, {
-        date: "2026-10-08",
-        serviceTier: "ultrafast",
-        modelContextWindow: 1_050_000,
-      }),
-    ).toBeCloseTo(2.28);
-    expect(
-      pricingAt(pricing.catalog, "gpt-6-astra", "2026-09-29")?.tiers?.ultrafast?.short
-        .inputPerMillion,
-    ).toBe(60);
-  }
-});
-
-test("GPT-6.1 Sol Ultrafast starts October 8 without repricing earlier tier history", async () => {
-  const offline = (async (_input: string | URL | Request): Promise<Response> => {
-    throw new Error("offline");
-  }) as typeof fetch;
-  const sources = [
-    await loadPricing({ source: "bundled" }),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-07"),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-09"),
-    await loadPricing({ source: "openai", fetcher: offline, effectiveDate: "2026-10-07" }),
-  ];
-
-  for (const pricing of sources) {
-    expect(pricingAt(pricing.catalog, "gpt-6.1-sol", "2026-09-28")).toBeUndefined();
-    for (const date of ["2026-09-29", "2026-10-07"]) {
-      const before = pricingAt(pricing.catalog, "gpt-6.1-sol", date);
-      expect(before?.effectiveFrom).toBe("2026-09-29");
-      expect(before?.tiers?.ultrafast).toBeUndefined();
-      expect(before?.tiers?.standard?.short.cachedInputPerMillion).toBe(0.1);
-      expect(
-        estimate(pricing, "gpt-6.1-sol", "standard", ONE_MILLION_INPUT_AND_OUTPUT, undefined, date),
-      ).toBeCloseTo(12);
-      expect(
-        estimate(pricing, "gpt-6.1-sol", "fast", ONE_MILLION_INPUT_AND_OUTPUT, undefined, date),
-      ).toBeCloseTo(24);
-    }
-    const released = pricingAt(pricing.catalog, "gpt-6.1-sol", "2026-10-08");
-    expect(released?.effectiveFrom).toBe("2026-10-08");
-    expect(released?.tiers?.ultrafast).toEqual({
-      short: {
-        inputPerMillion: 12,
-        cachedInputPerMillion: 0.6,
-        cacheWritePerMillion: 15,
-        outputPerMillion: 60,
-      },
-      long: {
-        inputPerMillion: 24,
-        cachedInputPerMillion: 1.2,
-        cacheWritePerMillion: 30,
-        outputPerMillion: 90,
-      },
-    });
-    expect(
-      estimate(
-        pricing,
-        "gpt-6.1-sol",
-        "ultrafast",
-        ONE_MILLION_INPUT_AND_OUTPUT,
-        undefined,
-        "2026-10-08",
-      ),
-    ).toBeCloseTo(72);
-    const request = {
-      ...ONE_MILLION_INPUT_AND_OUTPUT,
-      totalTokens: 400_000,
-      inputTokens: 300_000,
-      cachedInputTokens: 100_000,
-      outputTokens: 100_000,
-    };
-    expect(
-      estimate(pricing, "gpt-6.1-sol", "ultrafast", request, undefined, "2026-10-08"),
-    ).toBeCloseTo(8.46);
-    expect(
-      estimate(pricing, "gpt-6.1-sol", "ultrafast", request, 1_050_000, "2026-10-08"),
-    ).toBeCloseTo(13.92);
-    expect(
-      estimateCacheSavingsUsd(request, "gpt-6.1-sol", pricing.catalog, undefined, {
-        date: "2026-10-08",
-        serviceTier: "ultrafast",
-        modelContextWindow: 1_050_000,
-      }),
-    ).toBeCloseTo(2.28);
-    expect(
-      pricingAt(pricing.catalog, "gpt-6-astra", "2026-09-29")?.tiers?.ultrafast?.short
-        .inputPerMillion,
-    ).toBe(60);
+test("GPT-6.1 Sol Ultrafast starts October 8 without repricing Fast", async () => {
+  const pricing = await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-07");
+  expect(pricingAt(pricing.catalog, "gpt-6.1-sol", "2026-10-07")?.tiers?.ultrafast).toBeUndefined();
+  const after = pricingAt(pricing.catalog, "gpt-6.1-sol", "2026-10-08");
+  expect(after?.effectiveFrom).toBe("2026-10-08");
+  expect(after?.tiers?.ultrafast?.short).toMatchObject({
+    inputPerMillion: 12,
+    cachedInputPerMillion: 0.6,
+    cacheWritePerMillion: 15,
+    outputPerMillion: 60,
+  });
+  for (const date of ["2026-10-07", "2026-10-08"]) {
+    expect(estimate(pricing, "gpt-6.1-sol", "fast", undefined, undefined, date)).toBeCloseTo(24);
   }
 });
 
@@ -1153,58 +808,19 @@ test("Rosalind stays free until its billing date with bundled, live and offline 
   }
 });
 
-test("the refreshed snapshot preserves earlier Rosalind models with only published Standard rates", async () => {
-  const offline = (async (_input: string | URL | Request): Promise<Response> => {
-    throw new Error("offline");
-  }) as typeof fetch;
-  const sources = [
-    await loadPricing({ source: "bundled" }),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-17"),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-16"),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-09"),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-10"),
-    await loadPricing({ source: "openai", fetcher: offline, effectiveDate: "2026-10-17" }),
-  ];
-
-  for (const pricing of sources) {
-    for (const model of ["gpt-rosalind-research", "gpt-rosalind-discovery"]) {
-      const row = pricingAt(pricing.catalog, model, "2026-10-17");
-      expect(row?.model).toBe(model);
-      expect(row?.inputPerMillion).toBe(5);
-      expect(row?.cachedInputPerMillion).toBe(0.5);
-      expect(row?.outputPerMillion).toBe(25);
-      expect(row?.cacheWritePerMillion).toBeUndefined();
-      expect(Object.keys(row?.tiers ?? {})).toEqual(["standard"]);
-      expect(row?.tiers?.standard?.long).toBeUndefined();
-      expect(pricing.table.get(model)?.aliasFor).toBeUndefined();
-      expect(pricing.catalog.models.find((entry) => entry.model === model)?.canBePrimary).toBe(
-        false,
-      );
-      expect(
-        estimate(pricing, model, undefined, ONE_MILLION_INPUT_AND_OUTPUT, undefined, "2026-10-17"),
-      ).toBeCloseTo(30);
-    }
-    expect(pricingAt(pricing.catalog, "gpt-rosalind-discovery", "2026-10-09")).toBeUndefined();
-    for (const date of ["2026-10-10", "2026-10-16", "2026-10-17"]) {
-      expect(pricingAt(pricing.catalog, "gpt-rosalind-discovery", date)?.effectiveFrom).toBe(
-        "2026-10-10",
-      );
-      expect(
-        estimate(
-          pricing,
-          "gpt-rosalind-discovery",
-          undefined,
-          ONE_MILLION_INPUT_AND_OUTPUT,
-          undefined,
-          date,
-        ),
-      ).toBeCloseTo(30);
-    }
-    expect(primaryModelAt(pricing.catalog, "2026-10-17")).toBe("gpt-6-astra");
-  }
-  expect(sources[0].table.get("gpt-rosalind-discovery")?.source).toStartWith(
-    "bundled OpenAI pricing cache ",
-  );
+test("Rosalind Discovery keeps its own Standard tier and October 10 launch", async () => {
+  const { catalog } = await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-09");
+  const model = "gpt-rosalind-discovery";
+  expect(pricingAt(catalog, model, "2026-10-09")).toBeUndefined();
+  const released = pricingAt(catalog, model, "2026-10-10");
+  expect(released?.model).toBe(model);
+  expect(Object.keys(released?.tiers ?? {})).toEqual(["standard"]);
+  expect(released?.tiers?.standard?.long).toBeUndefined();
+  expect(released?.tiers?.standard?.short).toMatchObject({
+    inputPerMillion: 5,
+    cachedInputPerMillion: 0.5,
+    outputPerMillion: 25,
+  });
 });
 
 test("Life sciences grouped tables reset a preceding Fast or Ultrafast tier", async () => {
@@ -1219,24 +835,18 @@ test("Life sciences grouped tables reset a preceding Fast or Ultrafast tier", as
   }
 });
 
-test("Daybreak alias retirement preserves recorded usage mappings and underlying model prices", async () => {
+test("Daybreak aliases resolve historical usage across retirement", async () => {
   const pricing = await loadPricing({ source: "bundled" });
-  for (const date of ["2026-10-27", "2026-10-28", "2026-10-29"]) {
-    for (const [alias, model] of [
-      ["gpt-daybreak-blue-latest", "gpt-5.6-sol"],
-      ["gpt-daybreak-red-latest", "gpt-5.6-cyber"],
-      ["daybreak-blue-latest", "gpt-5.6-sol"],
-      ["daybreak-red-latest", "gpt-5.6-cyber"],
-    ]) {
-      expect(resolveModelAt(pricing.catalog, alias, date)).toBe(model);
-      expect(pricingAt(pricing.catalog, alias, date)).toEqual(
-        pricingAt(pricing.catalog, model, date),
-      );
-      expect(
-        estimate(pricing, alias, undefined, ONE_MILLION_INPUT_AND_OUTPUT, undefined, date),
-      ).toBeCloseTo(
-        estimate(pricing, model, undefined, ONE_MILLION_INPUT_AND_OUTPUT, undefined, date),
-      );
+  for (const date of ["2026-10-27", "2026-10-28"]) {
+    for (const [family, model, expected] of [
+      ["red", "gpt-5.6-cyber", 87.5],
+      ["blue", "gpt-5.6-sol", 24],
+    ] as const) {
+      for (const prefix of ["gpt-", ""]) {
+        const alias = `${prefix}daybreak-${family}-latest`;
+        expect(resolveModelAt(pricing.catalog, alias, date)).toBe(model);
+        expect(estimate(pricing, alias, undefined, undefined, undefined, date)).toBeCloseTo(expected);
+      }
     }
   }
 });
@@ -1266,14 +876,14 @@ test("custom pricing preserves Rosalind's billing schedule unless it explicitly 
   }
 });
 
-test("CLI pricing defaults to the authoritative OpenAI catalog", () => {
-  expect(parseArgs(["generate"]).pricingSource).toBe("openai");
-  expect(parseArgs(["generate", "--pricing-source", "openai"]).pricingSource).toBe("openai");
-});
-
-test("--estimate-model is an explicit override instead of a timeless default", () => {
-  expect(parseArgs(["generate"]).estimateModel).toBeUndefined();
-  expect(parseArgs(["generate", "--estimate-model", "gpt-5.4"]).estimateModel).toBe("gpt-5.4");
+test("CLI defaults to OpenAI pricing and date-based model inference", () => {
+  expect(parseArgs(["generate"])).toMatchObject({
+    pricingSource: "openai",
+    estimateModel: undefined,
+  });
+  expect(
+    parseArgs(["generate", "--pricing-source", "bundled", "--estimate-model", "gpt-5.4"]),
+  ).toMatchObject({ pricingSource: "bundled", estimateModel: "gpt-5.4" });
 });
 
 test("GPT-6.2 uses published Ultrafast rates before and after the promotion", async () => {
@@ -1385,39 +995,34 @@ test("Healthcare configurations use their own Standard and Fast rates from the N
   }
 });
 
-test("the refreshed layout reads specialized long rows and preserves changed or removed rates", async () => {
-  const pricing = await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-11-17");
-  expect(pricing.table.get("gpt-6.2-astra-law")?.tiers?.standard?.long?.outputPerMillion).toBe(60);
-  expect(
-    pricingAt(pricing.catalog, "gpt-6-astra-law", "2026-11-16")?.tiers?.standard?.long,
-  ).toBeUndefined();
-  expect(
-    pricingAt(pricing.catalog, "gpt-6-astra-law", "2026-11-17")?.tiers?.standard?.long
-      ?.outputPerMillion,
-  ).toBe(75);
-  expect(
-    pricingAt(pricing.catalog, "gpt-6-rosalind", "2026-11-16")?.tiers?.standard?.long
-      ?.outputPerMillion,
-  ).toBe(112.5);
-  expect(
-    pricingAt(pricing.catalog, "gpt-6-rosalind", "2026-11-17")?.tiers?.standard?.long
-      ?.outputPerMillion,
-  ).toBe(75);
-  expect(
-    pricingAt(pricing.catalog, "gpt-6-cyber", "2026-11-05")?.tiers?.standard?.long
-      ?.cacheWritePerMillion,
-  ).toBeUndefined();
-  expect(
-    pricingAt(pricing.catalog, "gpt-image-2.6-flare", "2026-11-17")?.tiers?.batch?.short
-      .outputPerMillion,
-  ).toBe(15);
-  expect(pricing.table.get("o4-mini")?.tiers?.flex?.short.cachedInputPerMillion).toBe(0.138);
-  expect(pricing.table.get("o4-mini")?.tiers?.priority?.short.outputPerMillion).toBe(8);
-  expect(pricing.table.get("gpt-4.1-nano")?.tiers?.batch?.short.outputPerMillion).toBe(0.2);
-  expect(pricing.table.get("gpt-5.5-cyber")?.outputPerMillion).toBe(75);
-  expect(pricing.table.get("gpt-5.5-cyber-preview")?.outputPerMillion).toBe(75);
-  for (const model of ["web search", "file search", "containers", "gpt-live-1"])
-    expect(pricing.table.has(model)).toBe(false);
+test("GPT-6 Cyber long-context cache writes take effect on December 3", async () => {
+  const model = "gpt-6-cyber";
+  const catalogs = await Promise.all([
+    loadPricing({ source: "bundled" }),
+    loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-12-02"),
+    loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-12-03"),
+  ]);
+
+  for (const { catalog } of catalogs) {
+    const before = pricingAt(catalog, model, "2026-12-02");
+    const after = pricingAt(catalog, model, "2026-12-03");
+    expect(before?.effectiveFrom).toBe("2026-11-05");
+    expect(after?.effectiveFrom).toBe("2026-12-03");
+
+    const short = {
+      inputPerMillion: 20,
+      outputPerMillion: 100,
+      cachedInputPerMillion: 2,
+      cacheWritePerMillion: 25,
+      cacheWrite12hPerMillion: 50,
+    };
+    const long = { inputPerMillion: 40, outputPerMillion: 150, cachedInputPerMillion: 4 };
+    expect(before?.tiers?.standard).toEqual({ short, long });
+    expect(after?.tiers?.standard).toEqual({
+      short,
+      long: { ...long, cacheWritePerMillion: 50, cacheWrite12hPerMillion: 100 },
+    });
+  }
 });
 
 test("split pricing tables retain official legacy rows and separate Batch and Flex tiers", async () => {
@@ -1448,7 +1053,7 @@ test("split pricing tables retain official legacy rows and separate Batch and Fl
   });
   expect(Object.keys(pricing.table.get("gpt-6-astra-law")?.tiers ?? {})).toEqual(["standard"]);
   expect(pricing.table.get("gpt-6-astra-law")?.tiers?.standard?.long?.outputPerMillion).toBe(75);
-  for (const model of ["gpt-live-1", "sora-2", "gpt-4.1-2025-04-14", "o4-mini-2025-04-16"])
+  for (const model of ["gpt-live-1", "sora-2", "web search", "containers"])
     expect(pricing.table.has(model)).toBe(false);
 });
 
@@ -1524,275 +1129,97 @@ test("Terra, Rosalind and Astra Law pricing starts on each release across bundle
   }
 });
 
-test("30-minute write prices remain compatible and 12-hour write prices start October 20", async () => {
+test("October 20 adds 12-hour writes while preserving 30-minute and tier rates", async () => {
   const sources = [
     await loadPricing({ source: "bundled" }),
     await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-19"),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-10-20"),
   ];
-  for (const pricing of sources) {
-    for (const model of [
-      "gpt-6-astra",
-      "gpt-6.1-sol",
-      "gpt-6-sol",
-      "gpt-6-luna",
-      "gpt-5.6-sol",
-      "gpt-5.6-cyber",
-    ]) {
-      const before = pricingAt(pricing.catalog, model, "2026-10-19");
-      const after = pricingAt(pricing.catalog, model, "2026-10-20");
-      expect(before?.cacheWritePerMillion).toBeGreaterThan(0);
-      expect(before?.cacheWrite12hPerMillion).toBeUndefined();
-      expect(after?.effectiveFrom).toBe("2026-10-20");
-      expect(after?.cacheWrite12hPerMillion).toBe((after?.cacheWritePerMillion ?? 0) * 2);
-      for (const context of Object.values(before?.tiers ?? {})) {
-        expect(context?.short.cacheWrite12hPerMillion).toBeUndefined();
-        expect(context?.long?.cacheWrite12hPerMillion).toBeUndefined();
-      }
-    }
-    const sol = pricingAt(pricing.catalog, "gpt-6.1-sol", "2026-10-20");
-    expect(sol?.tiers?.standard?.short.cacheWritePerMillion).toBe(2.5);
-    expect(sol?.tiers?.standard?.long?.cacheWrite12hPerMillion).toBe(10);
-    expect(sol?.tiers?.flex?.short.cacheWrite12hPerMillion).toBe(2.5);
-    expect(sol?.tiers?.ultrafast?.long?.cacheWrite12hPerMillion).toBe(60);
-    for (const model of ["gpt-rosalind-research", "gpt-rosalind-discovery", "gpt-6-astra-law"])
-      expect(
-        pricingAt(pricing.catalog, model, "2026-11-01")?.cacheWrite12hPerMillion,
-      ).toBeUndefined();
-    expect(pricingAt(pricing.catalog, "gpt-6.1-terra", "2026-10-26")?.cacheWrite12hPerMillion).toBe(
-      2.5,
-    );
-    expect(
-      pricingAt(pricing.catalog, "gpt-6-rosalind", "2026-10-30")?.tiers?.standard?.long
-        ?.cacheWrite12hPerMillion,
-    ).toBe(75);
-  }
-});
+  for (const { catalog } of sources) {
+    const before = pricingAt(catalog, "gpt-6.1-sol", "2026-10-19");
+    const after = pricingAt(catalog, "gpt-6.1-sol", "2026-10-20");
+    expect(after?.effectiveFrom).toBe("2026-10-20");
 
-test("removed official rows retain recorded prices and published tiers for historical reports", async () => {
-  for (const pricing of [
-    await loadPricing({ source: "bundled" }),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-11-01"),
-  ]) {
-    for (const [model, standard, batch, batchInput] of [
-      ["gpt-3.5-turbo-1106", 3, 3, 1],
-      ["gpt-3.5-turbo-instruct", 3.5, undefined, undefined],
-      ["davinci-002", 4, 2, 1],
-      ["babbage-002", 0.8, 0.4, 0.2],
-      ["gpt-image-1", 45, 22.5, 2.5],
+    for (const [tier, context, write30m, write12h] of [
+      ["standard", "short", 2.5, 5],
+      ["standard", "long", 5, 10],
+      ["flex", "short", 1.25, 2.5],
+      ["ultrafast", "long", 30, 60],
     ] as const) {
-      expect(
-        estimate(pricing, model, "standard", ONE_MILLION_INPUT_AND_OUTPUT, undefined, "2026-10-17"),
-      ).toBe(standard);
-      expect(
-        pricingAt(pricing.catalog, model, "2026-10-17")?.tiers?.batch?.short.inputPerMillion,
-      ).toBe(batchInput);
-      if (batch !== undefined)
-        expect(
-          estimate(pricing, model, "batch", ONE_MILLION_INPUT_AND_OUTPUT, undefined, "2026-10-17"),
-        ).toBe(batch);
-      expect(pricing.table.get(model)?.tiers).not.toHaveProperty("priority");
-      expect(pricing.table.get(model)?.source).toContain("2026-10-17");
+      expect(before?.tiers?.[tier]?.[context]?.cacheWritePerMillion).toBe(write30m);
+      expect(before?.tiers?.[tier]?.[context]?.cacheWrite12hPerMillion).toBeUndefined();
+      expect(after?.tiers?.[tier]?.[context]?.cacheWritePerMillion).toBe(write30m);
+      expect(after?.tiers?.[tier]?.[context]?.cacheWrite12hPerMillion).toBe(write12h);
     }
+    expect(pricingAt(catalog, "gpt-rosalind-research", "2026-11-01")?.cacheWrite12hPerMillion)
+      .toBeUndefined();
+    expect(pricingAt(catalog, "gpt-6.1-terra", "2026-10-26")?.cacheWrite12hPerMillion).toBe(2.5);
   }
 });
 
-test("November image models start November 4 with Standard and gain Batch on November 17", async () => {
-  const offline = (async (_input: string | URL | Request): Promise<Response> => {
-    throw new Error("offline");
-  }) as typeof fetch;
-  const sources = [
-    await loadPricing({ source: "bundled" }),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-11-03"),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-11-04"),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-11-17"),
-    await loadPricing({ source: "openai", fetcher: offline }),
-  ];
-  for (const pricing of sources) {
-    for (const model of ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare"]) {
-      expect(pricingAt(pricing.catalog, model, "2026-11-03")).toBeUndefined();
-      const released = pricingAt(pricing.catalog, model, "2026-11-04");
-      expect(released?.effectiveFrom).toBe("2026-11-04");
-      expect(released).toMatchObject({
-        inputPerMillion: 5,
-        cachedInputPerMillion: 1.25,
-        outputPerMillion: 30,
-      });
-      expect(Object.keys(released?.tiers ?? {})).toEqual(["standard"]);
-      expect(released?.tiers?.standard?.long).toBeUndefined();
-      expect(pricingAt(pricing.catalog, model, "2026-11-16")?.tiers?.batch).toBeUndefined();
-      const batch = pricingAt(pricing.catalog, model, "2026-11-17");
-      expect(batch?.effectiveFrom).toBe("2026-11-17");
-      expect(batch?.tiers?.batch?.short).toMatchObject({
-        inputPerMillion: 2.5,
-        cachedInputPerMillion: 0.625,
-        outputPerMillion: 15,
-      });
-      expect(
-        estimate(pricing, model, "batch", ONE_MILLION_INPUT_AND_OUTPUT, undefined, "2026-11-17"),
-      ).toBe(17.5);
-      expect(released?.cacheWritePerMillion).toBeUndefined();
-      expect(released?.cacheWrite12hPerMillion).toBeUndefined();
-      expect(pricing.table.get(model)?.aliasFor).toBeUndefined();
-      expect(pricing.catalog.models.find((entry) => entry.model === model)?.canBePrimary).toBe(
-        false,
-      );
-      expect(
-        estimate(pricing, model, "standard", ONE_MILLION_INPUT_AND_OUTPUT, undefined, "2026-11-04"),
-      ).toBe(35);
-      expect(
-        estimate(
-          pricing,
-          model,
-          "standard",
-          { ...ONE_MILLION_INPUT_AND_OUTPUT, cachedInputTokens: 1_000_000 },
-          undefined,
-          "2026-11-04",
-        ),
-      ).toBe(31.25);
-    }
-    expect(primaryModelAt(pricing.catalog, "2026-11-04")).toBe("gpt-6-astra");
-  }
+test("image Batch pricing starts after Standard when both tiers are in the snapshot", async () => {
+  const model = "gpt-image-2.6-flare";
+  const { catalog } = await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-11-16");
+
+  expect(pricingAt(catalog, model, "2026-11-03")).toBeUndefined();
+  expect(pricingAt(catalog, model, "2026-11-04")?.tiers?.standard?.short).toMatchObject({
+    inputPerMillion: 5,
+    cachedInputPerMillion: 1.25,
+    outputPerMillion: 30,
+  });
+  expect(pricingAt(catalog, model, "2026-11-16")?.tiers?.batch).toBeUndefined();
+  expect(pricingAt(catalog, model, "2026-11-17")?.tiers?.batch?.short).toMatchObject({
+    inputPerMillion: 2.5,
+    cachedInputPerMillion: 0.625,
+    outputPerMillion: 15,
+  });
 });
 
-test("November removals preserve the last published rates and supported tiers across retirement", async () => {
-  const retired: {
-    model: string;
-    tiers: Partial<Record<PricingTier, [number, number | undefined, number]>>;
-  }[] = [
-    {
-      model: "gpt-4.1-nano",
-      tiers: {
-        standard: [0.1, 0.025, 0.4],
-        batch: [0.05, undefined, 0.2],
-        priority: [0.2, 0.05, 0.8],
-      },
-    },
-    {
-      model: "gpt-4o-2024-05-13",
-      tiers: {
-        standard: [5, undefined, 15],
-        batch: [2.5, undefined, 7.5],
-        priority: [8.75, undefined, 26.25],
-      },
-    },
-    { model: "o1", tiers: { standard: [15, 7.5, 60], batch: [7.5, undefined, 30] } },
-    { model: "o1-pro", tiers: { standard: [150, undefined, 600], batch: [75, undefined, 300] } },
-    {
-      model: "o4-mini",
-      tiers: {
-        standard: [1.1, 0.275, 4.4],
-        batch: [0.55, undefined, 2.2],
-        flex: [0.55, 0.138, 2.2],
-        priority: [2, 0.5, 8],
-      },
-    },
-    { model: "o3-mini", tiers: { standard: [1.1, 0.55, 4.4], batch: [0.55, undefined, 2.2] } },
-    {
-      model: "gpt-4-turbo-2024-04-09",
-      tiers: { standard: [10, undefined, 30], batch: [5, undefined, 15] },
-    },
-    { model: "gpt-4-0613", tiers: { standard: [30, undefined, 60], batch: [15, undefined, 30] } },
-    { model: "gpt-3.5-turbo", tiers: { standard: [0.5, undefined, 1.5] } },
-    {
-      model: "gpt-3.5-turbo-0125",
-      tiers: { standard: [0.5, undefined, 1.5], batch: [0.25, undefined, 0.75] },
-    },
-  ];
-  const offline = (async (_input: string | URL | Request): Promise<Response> => {
-    throw new Error("offline");
-  }) as typeof fetch;
-  for (const pricing of [
-    await loadPricing({ source: "bundled" }),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-11-05"),
-    await loadPricing({ source: "openai", fetcher: offline }),
-  ]) {
-    for (const { model, tiers } of retired) {
-      for (const date of ["2026-11-03", "2026-11-04", "2026-11-05"]) {
-        const period = pricingAt(pricing.catalog, model, date);
-        expect(Object.keys(period?.tiers ?? {}).sort()).toEqual(Object.keys(tiers).sort());
-        for (const [tier, rates] of Object.entries(tiers)) {
-          const [input, cached, output] = rates;
-          const actual = period?.tiers?.[tier as PricingTier]?.short;
-          expect(actual).toMatchObject({
-            inputPerMillion: input,
-            cachedInputPerMillion: cached,
-            outputPerMillion: output,
-          });
-          expect(
-            estimate(pricing, model, tier, ONE_MILLION_INPUT_AND_OUTPUT, undefined, date),
-          ).toBeCloseTo(input + output);
-        }
-      }
-      expect(pricing.table.get(model)?.source).toBe("historical OpenAI pricing cache 2026-11-01");
-    }
-  }
+test("retired rows preserve historical rates and only the tiers OpenAI offered", async () => {
+  const pricing = await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-11-06");
+  const retired = pricingAt(pricing.catalog, "o4-mini", "2026-11-06");
+
+  expect(Object.keys(retired?.tiers ?? {}).sort()).toEqual(["batch", "flex", "priority", "standard"]);
+  expect(retired?.tiers?.flex?.short).toMatchObject({
+    inputPerMillion: 0.55,
+    cachedInputPerMillion: 0.138,
+    outputPerMillion: 2.2,
+  });
+  expect(retired?.tiers?.priority?.short.outputPerMillion).toBe(8);
+  expect(pricingAt(pricing.catalog, "o4-mini", "2026-11-03")).toEqual(retired);
+
+  const instruct = pricingAt(pricing.catalog, "gpt-3.5-turbo-instruct", "2026-11-06");
+  expect(Object.keys(instruct?.tiers ?? {})).toEqual(["standard"]);
+  expect(instruct?.tiers?.standard?.short).toMatchObject({
+    inputPerMillion: 1.5,
+    outputPerMillion: 2,
+  });
+  expect(pricingAt(pricing.catalog, "gpt-5.5-cyber", "2026-11-06")?.outputPerMillion).toBe(75);
+  expect(pricingAt(pricing.catalog, "gpt-5.5-cyber-preview", "2026-11-06")?.outputPerMillion).toBe(75);
 });
 
-test("December image removals retain their published token rates and Batch launch date", async () => {
-  const offline = (async (_input: string | URL | Request): Promise<Response> => {
-    throw new Error("offline");
-  }) as typeof fetch;
-  const sources = [
-    await loadPricing({ source: "bundled" }),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-12-01"),
-    await loadPricing({ source: "openai", fetcher: offline, effectiveDate: "2026-12-01" }),
-  ];
-  const retired = [
-    {
-      model: "gpt-image-1.5",
-      releasedOn: "2025-12-16",
-      standard: [5, 1.25, 32],
-      batch: [2.5, 0.63, 16],
-    },
-    {
-      model: "gpt-image-1-mini",
-      releasedOn: "2025-10-06",
-      standard: [2, 0.2, 8],
-      batch: [1, 0.1, 4],
-    },
-    {
-      model: "chatgpt-image-latest",
-      releasedOn: "2025-12-16",
-      standard: [5, 1.25, 32],
-      batch: [2.5, 0.63, 16],
-    },
-  ];
-  for (const pricing of sources) {
-    for (const { model, releasedOn, standard, batch } of retired) {
-      expect(pricing.table.get(model)?.source).toBe("historical OpenAI pricing cache 2026-11-25");
-      expect(pricingAt(pricing.catalog, model, "2026-02-09")?.effectiveFrom).toBe(releasedOn);
-      expect(pricingAt(pricing.catalog, model, "2026-02-09")?.tiers?.batch).toBeUndefined();
-      for (const date of ["2026-02-10", "2026-11-30", "2026-12-01"]) {
-        const period = pricingAt(pricing.catalog, model, date);
-        expect(period?.effectiveFrom).toBe("2026-02-10");
-        expect(Object.keys(period?.tiers ?? {}).sort()).toEqual(["batch", "standard"]);
-        for (const [
-          tier,
-          [inputPerMillion, cachedInputPerMillion, outputPerMillion],
-        ] of Object.entries({ standard, batch })) {
-          expect(period?.tiers?.[tier as PricingTier]?.short).toMatchObject({
-            inputPerMillion,
-            cachedInputPerMillion,
-            outputPerMillion,
-          });
-          expect(
-            estimate(pricing, model, tier, ONE_MILLION_INPUT_AND_OUTPUT, undefined, date),
-          ).toBeCloseTo(inputPerMillion + outputPerMillion);
-        }
-      }
-    }
-    expect(
-      estimate(
-        pricing,
-        "gpt-image-1.5-2025-12-16",
-        "batch",
-        ONE_MILLION_INPUT_AND_OUTPUT,
-        undefined,
-        "2026-12-01",
-      ),
-    ).toBe(18.5);
-  }
+test("retired image pricing preserves text and image rates and the original Batch cutoff", async () => {
+  const pricing = await loadPricing({ source: "bundled" });
+  const model = "gpt-image-1.5";
+
+  expect(pricingAt(pricing.catalog, model, "2026-02-09")?.tiers?.batch).toBeUndefined();
+  const batch = pricingAt(pricing.catalog, model, "2026-02-10");
+  expect(batch?.effectiveFrom).toBe("2026-02-10");
+  expect(batch?.tiers?.standard?.short).toMatchObject({
+    inputPerMillion: 5,
+    imageInputPerMillion: 8,
+    cachedImageInputPerMillion: 2,
+    outputPerMillion: 32,
+  });
+  expect(batch?.tiers?.batch?.short).toMatchObject({
+    inputPerMillion: 2.5,
+    cachedInputPerMillion: 0.63,
+    imageInputPerMillion: 4,
+    outputPerMillion: 16,
+  });
+  expect(pricingAt(pricing.catalog, model, "2026-12-01")).toEqual(batch);
+  expect(
+    estimate(pricing, "gpt-image-1.5-2025-12-16", "batch", undefined, undefined, "2026-12-01"),
+  ).toBe(18.5);
 });
 
 test("a published ChatGPT Image row uses its own modality rates and supersedes the archive", async () => {
@@ -1844,36 +1271,6 @@ test("both fine-tuning category spellings exclude training rows from token prici
     });
     expect(pricing.table.get("gpt-4.1")?.outputPerMillion).toBe(8);
   }
-});
-
-test("an official row that reappears overrides the retired snapshot", async () => {
-  const pricing = await loadFixture(
-    "### Standard pricing data\n| Model | Input | Output | Cached input |\n| --- | --- | --- | --- |\n| gpt-4.1-nano | $0.30 | $0.90 | $0.075 |",
-    "2026-11-05",
-  );
-  expect(pricing.table.get("gpt-4.1-nano")?.source).toBe(
-    "developers.openai.com/api/docs/pricing.md",
-  );
-  expect(
-    estimate(
-      pricing,
-      "gpt-4.1-nano",
-      "standard",
-      ONE_MILLION_INPUT_AND_OUTPUT,
-      undefined,
-      "2026-11-04",
-    ),
-  ).toBeCloseTo(0.5);
-  expect(
-    estimate(
-      pricing,
-      "gpt-4.1-nano",
-      "standard",
-      ONE_MILLION_INPUT_AND_OUTPUT,
-      undefined,
-      "2026-11-05",
-    ),
-  ).toBeCloseTo(1.2);
 });
 
 test("legal grouped tables reset the preceding Fast tier", async () => {

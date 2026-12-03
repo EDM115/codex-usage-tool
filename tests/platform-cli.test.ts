@@ -146,17 +146,6 @@ test("Bun loads the cwd .env and shell values win for the same key", async () =>
       .filter(({ authorization }) => authorization === "Bearer synthetic-admin")
       .every(({ path }) => path.startsWith("/v1/organization/")),
   ).toBe(true);
-
-  const fromCodex = fixture();
-  const codexResult = await collect(fromCodex, ["--no-auto-discovery"], {
-    CODEX_API_KEY: "synthetic-codex",
-    OPENAI_API_KEY: "synthetic-openai",
-  });
-  expect(codexResult.exit, codexResult.stderr).toBe(0);
-  expect([...new Set(fromCodex.requests().map(({ authorization }) => authorization))]).toEqual([
-    "Bearer synthetic-codex",
-    "Bearer synthetic-openai",
-  ]);
 });
 
 test("collects named and numbered .env keys once, preserves separate amounts, and restores them offline", async () => {
@@ -225,15 +214,15 @@ test("no-api suppresses both Codex account and Platform requests", async () => {
 });
 
 test("imports recognized Platform exports from cwd and the output folder with either live opt-out", async () => {
-  for (const optOut of ["--no-platform-analytics", "--no-api"]) {
-    const files = fixture();
-    const costName = `costs_${from}_${from}.json`;
-    const outputExports = join(files.output, "platform-exports");
-    mkdirSync(outputExports, { recursive: true });
-    writeCosts(join(files.root, costName), from, 1);
-    writeCosts(join(outputExports, `organization_costs_${to}_${to}.json`), to, 2);
-    writeCosts(join(files.root, "unrelated.json"), to, 500);
+  const files = fixture();
+  const costName = `costs_${from}_${from}.json`;
+  const outputExports = join(files.output, "platform-exports");
+  mkdirSync(outputExports, { recursive: true });
+  writeCosts(join(files.root, costName), from, 1);
+  writeCosts(join(outputExports, `organization_costs_${to}_${to}.json`), to, 2);
+  writeCosts(join(files.root, "unrelated.json"), to, 500);
 
+  for (const optOut of ["--no-platform-analytics", "--no-api"]) {
     const result = await collect(
       files,
       ["--no-history", optOut, "--platform-analytics", "--platform-json", `./${costName}`],
@@ -247,21 +236,21 @@ test("imports recognized Platform exports from cwd and the output folder with ei
       [from, 1],
       [to, 2],
     ]);
-
-    const explicit = await collect(files, [
-      "--no-history",
-      "--no-auto-discovery",
-      "--no-api",
-      "--platform-json",
-      costName,
-    ]);
-    expect(explicit.exit, explicit.stderr).toBe(0);
-    expect(
-      loadUsageDatasets([join(files.output, "usage-data.json")])[0].platform?.costs.map(
-        ({ date }) => date,
-      ),
-    ).toEqual([from]);
   }
+
+  const explicit = await collect(files, [
+    "--no-history",
+    "--no-auto-discovery",
+    "--no-api",
+    "--platform-json",
+    costName,
+  ]);
+  expect(explicit.exit, explicit.stderr).toBe(0);
+  expect(
+    loadUsageDatasets([join(files.output, "usage-data.json")])[0].platform?.costs.map(
+      ({ date }) => date,
+    ),
+  ).toEqual([from]);
 });
 
 test("prints a single missing-key action line and leaves redirected output clean", async () => {

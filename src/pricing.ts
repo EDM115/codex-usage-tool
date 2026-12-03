@@ -32,7 +32,7 @@ export type PricingLoadResult = {
 
 const OPENAI_PRICING_URL = "https://developers.openai.com/api/docs/pricing.md";
 const MODELS_DEV_URL = "https://models.dev/api.json";
-const BUNDLED_PRICING_DATE = "2026-12-02";
+const BUNDLED_PRICING_DATE = "2026-12-03";
 const HISTORICAL_PRICING_SOURCE = "historical OpenAI pricing cache";
 // https://developers.openai.com/api/docs/pricing, published Pacific calendar date
 const ULTRAFAST_LIST_START = "2027-03-01";
@@ -40,6 +40,7 @@ const BUNDLED_PRICE_CHANGE_DATES: Readonly<Record<string, string>> = {
   "gpt-5.6-sol": "2026-12-02",
   "gpt-6-rosalind": "2026-11-17",
   "gpt-6-astra-law": "2026-11-17",
+  "gpt-6-cyber": "2026-12-03",
 };
 
 const GPT_56_SOL_PROMOTIONAL_PRICING = `
@@ -180,8 +181,9 @@ const RETIRED_OPENAI_PRICING_MARKDOWN = {
 `,
 };
 
-// Rates from the previous snapshot for rows whose rates changed
-const NOVEMBER_5_PRICING_HISTORY = `
+// Previous rates grouped by their source snapshot
+const OPENAI_PRICING_HISTORY_MARKDOWN = {
+  "2026-11-05": `
 ### Standard pricing data
 | Model | Input | Output | Cached input |
 | --- | --- | --- | --- |
@@ -190,7 +192,15 @@ const NOVEMBER_5_PRICING_HISTORY = `
 | Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | gpt-6-rosalind | $15.00 | $75.00 | $1.50 | $18.75 | $37.50 | $30.00 | $112.50 | $3.00 | $37.50 | $75.00 |
-`;
+`,
+  "2026-12-02": `
+### Standard pricing data
+| Model | Input | Output | Cached input | 30m write | 12h write |
+| --- | --- | --- | --- | --- | --- |
+| gpt-6-cyber (short context) | $20.00 | $100.00 | $2.00 | $25.00 | $50.00 |
+| gpt-6-cyber (long context) | $40.00 | $150.00 | $4.00 | - | - |
+`,
+};
 
 const BUNDLED: ModelPricing[] = [
   // OpenAI docs fallback, present in OpenAI pricing, not currently in models.dev OpenAI table
@@ -1220,9 +1230,10 @@ function bundledPricingTable(): Map<string, ModelPricing> {
 
 export function bundledPricingCatalog(table = bundledPricingTable()): ModelCatalog {
   const catalog = createModelCatalog();
-  const previousPricing = pricingTableFromOpenAiMarkdown(
-    NOVEMBER_5_PRICING_HISTORY,
-    `${HISTORICAL_PRICING_SOURCE} 2026-11-05`,
+  const previousPricing = new Map(
+    Object.entries(OPENAI_PRICING_HISTORY_MARKDOWN).flatMap(([date, markdown]) => [
+      ...pricingTableFromOpenAiMarkdown(markdown, `${HISTORICAL_PRICING_SOURCE} ${date}`),
+    ]),
   );
   const promotionalPricing = pricingTableFromOpenAiMarkdown(
     GPT_56_SOL_PROMOTIONAL_PRICING,

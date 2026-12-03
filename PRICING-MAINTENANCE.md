@@ -17,9 +17,10 @@ Use the [OpenAI pricing reference](https://developers.openai.com/api/docs/pricin
 
 ## Verify the refresh
 
-1. Test the actual snapshot as well as a small fixture for any parser behavior that changed. Check specific rows and tiers, release and billing boundaries, removed rows, published-rate precedence and offline fallback
-2. Regenerate the demo when catalog membership or metadata changes. Review the diff for unintended changes to historical usage or totals
-3. Run the following checks and smoke-test a live pricing load when the parser changes. Check the source, warnings and representative prices to distinguish an official parse from a fallback
+1. Compare the refreshed snapshot with the live Markdown and verify the affected rows in the parsed catalog. For a dated change, inspect the day before and the first effective day. Include a live load before the cutoff when the new rate is already published
+2. Reuse an existing regression test when it catches the same failure. A routine row update can use the snapshot comparison and a one-off catalog check. Keep a test when it distinguishes a new parser layout, rate boundary, precedence rule or fallback from a plausible wrong result. Use representative rows with different values, and take expected rates and dates from the source
+3. Regenerate the demo when catalog membership or metadata changes. Review the diff for unintended changes to historical usage or totals
+4. Run the following checks and smoke-test a live pricing load when the parser changes. Check the source, warnings and representative prices to distinguish an official parse from a fallback
 
 ```sh
 bun test tests/pricing.test.ts
