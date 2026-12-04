@@ -498,18 +498,24 @@ async function addPlatformAnalytics(
       progress.status(
         `Checking Platform analytics cache${credentialCount > 1 ? ` (${credential.label})` : ""}`,
       );
+      let cachedDays: number | undefined;
       const snapshot = await loadPlatformAnalytics({
         apiKey: credential.apiKey,
         source: credential.source,
         cacheDir: resolve(".cache", "codex-usage-tool"),
         from,
         to,
-        onRequestProgress: (completed, total, active) =>
+        onRequestProgress: (completed, total, active) => {
+          const first = cachedDays === undefined;
+          cachedDays ??= completed;
+          const detail = active[0]?.replace(/^Platform /, "") || (cachedDays ? `${cachedDays} cached` : "");
           progress.statusProgress(
-            `${label} [${completed}/${total}]${active[0] ? ` · ${active[0].replace(/^Platform /, "")}` : ""}`,
-            index * total + completed,
-            credentialCount * total,
-          ),
+            `${label} [${completed}/${total}]${detail ? ` · ${detail}` : ""}`,
+            index + (total ? completed / total : 1),
+            credentialCount,
+            { log: first && cachedDays > 0 },
+          );
+        },
         onRequestsComplete: (count) => {
           networkAttempts += count;
         },
@@ -565,6 +571,7 @@ async function writeDataset(
   progress: CliProgress,
   pricingCatalog: ModelCatalog,
 ): Promise<void> {
+  if (options.creditUsdRate !== undefined) dataset.creditUsdRate = options.creditUsdRate;
   if (options.creditBalancesJson) {
     dataset.externalCreditBalances = mergeExternalCreditBalances([
       ...readExternalCreditBalances(options.creditBalancesJson),
@@ -813,6 +820,13 @@ export function parseArgs(args: string[]): CliOptions {
         options.creditBalancesJson = next();
 
         break;
+      case "--credit-usd-rate": {
+        const rate = Number(next());
+        if (!Number.isFinite(rate) || rate <= 0)
+          throw new Error("--credit-usd-rate requires a positive USD amount per credit");
+        options.creditUsdRate = rate;
+        break;
+      }
       case "--platform-analytics":
         options.platformAnalytics ??= true;
 
@@ -975,6 +989,7 @@ Data options :
   --profile-json <path>      Use a saved /profiles/me JSON response
   --payments-json <path>     Override monthly USD spend with a {"YYYY-MM": amount} JSON object
   --credit-balances-json <path>  Import dated API Platform and Daybreak credit balances in USD
+  --credit-usd-rate <amount>     Set the USD value per ChatGPT credit (reference default: 0.04)
   --platform-analytics       Enable live Platform analytics, include saved Codex API-key logins
                              Live by default with OPENAI_ADMIN_KEY, CODEX_API_KEY or OPENAI_API_KEY, including suffixed names
   --no-platform-analytics    Disable live Platform analytics, keep Platform JSON imports

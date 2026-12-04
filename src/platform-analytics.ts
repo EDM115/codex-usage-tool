@@ -630,11 +630,12 @@ export async function loadPlatformAnalytics(
   const slices = new Map<string, ReportSlice>();
   const issues: PlatformIssue[] = [];
   const dayKey = (track: PlatformTrack, date: string) => `${track} ${date}`;
+  const requestedDays = days({ from: range.from, to: latest });
 
   const requestGroups = await Promise.all(
     tracks.map(async (track) => {
       const missing: string[] = [];
-      for (const date of days({ from: range.from, to: latest })) {
+      for (const date of requestedDays) {
         let found: DailySlice | undefined;
         if (cacheDir) {
           for (const source of sources) {
@@ -691,8 +692,10 @@ export async function loadPlatformAnalytics(
   const onAttempt = () => {
     networkAttempts += 1;
   };
-  let completed = 0;
-  const total = requestGroups.reduce((count, requests) => count + requests.length, 0);
+  // Count UTC days per track even when one Costs request covers several of them
+  const windowSize = ({ from, to }: RequestWindow) => (dayStart(to) - dayStart(from)) / DAY_SECONDS + 1;
+  const total = requestedDays.length * tracks.length;
+  let completed = total - requestGroups.flat().reduce((count, request) => count + windowSize(request), 0);
   const progress = () => options.onRequestProgress?.(completed, total, [...active.values()]);
   async function syncRequest(request: RequestWindow): Promise<void> {
     active.set(request, `Platform ${request.track}`);
@@ -746,7 +749,7 @@ export async function loadPlatformAnalytics(
       addIssue(issues, attempted, result.issue);
     }
     active.delete(request);
-    completed += 1;
+    completed += windowSize(request);
     progress();
   }
 

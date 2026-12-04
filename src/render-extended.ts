@@ -119,7 +119,7 @@ export function renderExtendedChartSvgs(
     ...(enabled.has("speed")
       ? timingSeries(dataset.local.timingSamples ?? [], from, to, "daily", dataset.local.auditFacts)
       : []),
-    ...(enabled.has("credits") ? creditSeries(dataset) : []),
+    ...(enabled.has("credits") ? creditSeries(dataset, from, to) : []),
   ];
   const platformCharts = enabled.has("platform")
     ? platformSnapshots(dataset).flatMap((source, index) => {

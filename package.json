@@ -1,6 +1,6 @@
 {
   "name": "codex-usage-tool",
-  "version": "4.0.1",
+  "version": "4.1.0",
   "private": true,
   "description": "Generate self-contained Codex usage reports from local .codex files and dashboard APIs",
   "homepage": "https://github.com/EDM115/codex-usage-tool#readme",
@@ -38,6 +38,7 @@
     "demo:image": "bun scripts/capture-demo.ts",
     "demo:report": "bun scripts/generate-demo.ts --report",
     "demo:previews": "bun scripts/capture-previews.ts",
+    "pricing:check": "bun --no-env-file scripts/check-pricing-cache.ts",
     "typecheck": "tsc --noEmit",
     "usage": "bun src/cli.ts"
   },

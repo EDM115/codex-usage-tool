@@ -374,6 +374,7 @@ export function renderReportHtml(
     };
     if (!enabled("credits")) {
       analytics.creditBalances = undefined;
+      analytics.creditUsageEvents = undefined;
       if (analytics.usage) analytics.usage.credits = undefined;
     }
     analytics.tasks = undefined;
@@ -2484,7 +2485,7 @@ export function renderReportHtml(
         show('audit-context', choice === 'context');
         show('audit-headroom', choice === 'headroom');
         show('creditObservations', choice === 'credits');
-        document.getElementById('planViewHint').textContent = account ? 'Percent of the full plan allowance reported by the account API' : choice === 'credits' ? 'Latest observation per day or week by account or wallet, cumulative view shows daily readings' : '';
+        document.getElementById('planViewHint').textContent = account ? 'Percent of the full plan allowance reported by the account API' : choice === 'credits' ? 'Recorded balances and reconstructed Codex balances between readings' : '';
       }
       const activityHint = document.getElementById('activityConcentration');
       if (activityHint) {

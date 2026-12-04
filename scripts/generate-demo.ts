@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { buildDataset } from "../src/aggregate";
+import { normalizeCreditUsageEvents } from "../src/credit-usage";
 import { writeOutputs } from "../src/export";
 import { emptyPaymentHistory } from "../src/payments";
 import { loadPricing } from "../src/pricing";
@@ -82,6 +83,29 @@ export async function buildDemoDataset(): Promise<UsageDataset> {
   const wallets = buildDemoWallets(GENERATED_AT);
   const analytics = buildAnalytics(dates, dailyEvents, profile, threads);
   analytics.creditBalances = wallets.codex;
+  analytics.creditUsageEvents = normalizeCreditUsageEvents({
+    data: dates.slice(-65).flatMap((date, index) => {
+      if (index % 7 === 0) return [];
+      return [
+        {
+          date,
+          usage_id: `demo-credit-usage-${date}-desktop`,
+          product_surface: "desktop_app",
+          credit_amount: (((index * 3719) % 5500) + 500) / 100,
+        },
+        ...(index % 3 === 0
+          ? [
+              {
+                date,
+                usage_id: `demo-credit-usage-${date}-cli`,
+                product_surface: "cli",
+                credit_amount: (((index * 127) % 1000) + 120) / 100,
+              },
+            ]
+          : []),
+      ];
+    }),
+  });
   analytics.accountLabel = "Demo Codex account";
   analytics.usage!.credits!.balance = wallets.codex.at(-1)!.balance.toFixed(2);
   const pricing = await loadPricing({ source: "bundled", effectiveDate: LAST_USAGE_DATE });

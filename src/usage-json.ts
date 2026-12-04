@@ -13,6 +13,7 @@ import type {
 import type { ThemeChoice } from "./theme";
 
 import { createHash } from "node:crypto";
+import { isCreditUsageEvent } from "./credit-usage";
 import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 
@@ -168,6 +169,7 @@ export function mergeUsageDatasets(
   return {
     schemaVersion: 4,
     generatedAt: new Date().toISOString(),
+    creditUsdRate: datasets.find((dataset) => dataset.creditUsdRate !== undefined)?.creditUsdRate,
     timezone: options.timezone,
     sourceMode: datasets.every((dataset) => dataset.sourceMode === primary.sourceMode)
       ? primary.sourceMode
@@ -312,6 +314,9 @@ function mergeEventDatasets(
     analytics,
     payments,
   });
+  merged.creditUsdRate = datasets.find(
+    (dataset) => dataset.creditUsdRate !== undefined,
+  )?.creditUsdRate;
   merged.sources = uniqueSources(datasets);
   merged.local.merge = overlap;
   merged.externalCreditBalances = mergeExternalCreditBalances(
@@ -1167,6 +1172,8 @@ function isUsageDataset(value: unknown): value is UsageDataset {
   return (
     value.schemaVersion === 4 &&
     typeof value.generatedAt === "string" &&
+    (value.creditUsdRate === undefined ||
+      (isNumber(value.creditUsdRate) && value.creditUsdRate > 0)) &&
     typeof value.timezone === "string" &&
     (value.sourceMode === "hybrid" ||
       value.sourceMode === "backend" ||
@@ -1725,6 +1732,9 @@ function isAnalytics(value: unknown): boolean {
     (value.creditBalances === undefined ||
       (Array.isArray(value.creditBalances) &&
         value.creditBalances.every(isCreditBalanceObservation))) &&
+    (value.creditUsageEvents === undefined ||
+      (Array.isArray(value.creditUsageEvents) &&
+        value.creditUsageEvents.every(isCreditUsageEvent))) &&
     (value.pluginUsage === undefined || isToolActivity(value.pluginUsage)) &&
     (value.skillUsage === undefined || isToolActivity(value.skillUsage)) &&
     (value.topChats === undefined || isTopChats(value.topChats)) &&

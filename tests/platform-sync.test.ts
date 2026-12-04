@@ -120,6 +120,40 @@ test("Platform requests finish each capability before starting the next", async 
   expect(progressUpdates.at(-1)).toEqual({ completed: 72, total: 72, active: [] });
 });
 
+test("Platform progress counts cached days before fetching gaps, including multi-day Costs windows", async () => {
+  const cacheDir = mkdtempSync(join(tmpdir(), "platform-progress-"));
+  const options = { apiKey: API_KEY, source: "public" as const, activity: false, cacheDir, now: NOW };
+  try {
+    for (const date of ["2026-11-27", "2026-11-29", "2026-12-01"]) {
+      await loadPlatformAnalytics({ ...options, from: date, to: date, fetch: async () => emptyPage() });
+    }
+
+    const progress: Array<[number, number]> = [];
+    const starts: number[] = [];
+    let attempts = 0;
+    await loadPlatformAnalytics({
+      ...options,
+      from: "2026-11-25",
+      to: "2026-12-01",
+      fetch: async (url) => {
+        starts.push(Number(url.searchParams.get("start_time")));
+        return emptyPage();
+      },
+      onRequestProgress: (completed, total) => progress.push([completed, total]),
+      onRequestsComplete: (count) => { attempts = count; },
+    });
+
+    expect(progress[0]).toEqual([2, 7]);
+    expect(progress.at(-1)).toEqual([7, 7]);
+    expect(progress.every(([, total]) => total === 7)).toBe(true);
+    expect(progress.slice(1).map(([done], index) => done - progress[index][0]).filter(Boolean).sort()).toEqual([1, 1, 1, 2]);
+    expect(starts).toEqual(["2026-11-25", "2026-11-28", "2026-11-30", "2026-12-01"].map(timestamp));
+    expect(attempts).toBe(4);
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
 test("the public lookback error clips a cross-boundary Costs request and preserves the unavailable dates", async () => {
   const starts: number[] = [];
   const earliest = "2025-12-01";

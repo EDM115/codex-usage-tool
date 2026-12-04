@@ -14,6 +14,7 @@
     "src/**/*.ts",
     "tests/**/*.ts",
     "scripts/capture-demo.ts",
-    "scripts/capture-previews.ts"
+    "scripts/capture-previews.ts",
+    "scripts/check-pricing-cache.ts"
   ]
 }

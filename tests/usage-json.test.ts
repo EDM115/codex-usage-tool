@@ -503,8 +503,9 @@ test("generate rebuilds portable data and exports the selected chart as SVG and 
 
   const svg = readFileSync(join(outDir, "roi.svg"), "utf8");
   expect(svg).toContain("Amount paid");
-  expect(readFileSync(join(outDir, "roi.png")).subarray(0, 8).toString("hex"))
-    .toBe("89504e470d0a1a0a");
+  expect(readFileSync(join(outDir, "roi.png")).subarray(0, 8).toString("hex")).toBe(
+    "89504e470d0a1a0a",
+  );
   expect(readFileSync(join(outDir, "usage-report.html"), "utf8")).toContain('id="roiChart"');
   expect(existsSync(join(outDir, "cost-estimate.csv"))).toBe(true);
   expect(existsSync(join(outDir, "heatmap-daily.svg"))).toBe(false);

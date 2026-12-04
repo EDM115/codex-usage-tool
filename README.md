@@ -117,7 +117,7 @@ Configured `OPENAI_ADMIN_KEY`, `CODEX_API_KEY` and `OPENAI_API_KEY` values enabl
 bun usage generate --platform-analytics --from 2026-11-01 --to 2026-11-30 --out ./usage
 ```
 
-By default, live collection starts one calendar year before the requested end date or before today in UTC if you omit `--to`. The tool fetches daily Costs and minute-level Activity in the range each endpoint supports. **Export coverage** shows gaps and provisional days. A per-key cache reuses completed days and refreshes the current UTC day.  
+By default, live collection starts one calendar year before the requested end date or before today in UTC if you omit `--to`. The tool fetches daily Costs and minute-level Activity in the range each endpoint supports. **Export coverage** shows gaps and provisional days. The progress counter starts with complete cached days, then fetches missing dates in chronological order within each capability. The current UTC day is refreshed.  
 For **Hosted Containers**, use a signed-in browser. In API Platform, go to **Analytics → Organization analytics → Export → Activity → Hosted Containers**, choose JSON and keep the original filename. Use the same export workflow for the other Activity and Costs files you want to import. [Platform usage dashboard guide](https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs)  
 The tool looks for recognized export filenames in the working directory and the output directory, including a `platform-exports` subdirectory of either. Use repeatable `--platform-json` for other paths. Both `--no-api` and `--no-platform-analytics` keep imports enabled.
 
@@ -144,8 +144,11 @@ The report starts with a 30-day view ending at the latest covered usage date. Ch
 
 HTML and chart exports use the first available Codex config if it specifies a usable palette or bundled theme name (the fallback is **EDM115**, a theme of my own). Set `--theme` when generating a report or switch themes in the HTML report.
 
-### Credit balances
+### Credit usage and balances
 
+In **Plan usage history → Credit balances**, each Codex account chart starts from its reported balance and adds back later credit usage to estimate earlier end-of-day balances. A recorded reading takes precedence when available. Hover a point to see its source, estimated USD value and any usage reported for that day by product surface. Missing purchases, grants or adjustments can affect the estimates.  
+To import a saved response from `/wham/usage/credit-usage-events`, put its `{"data": [...]}` object under `creditUsageEvents` in your `--analytics-json` file. Portable snapshots keep recorded balances and event fingerprints so a report can rebuild the estimates offline, even when the selected dates end before the balance reading used as an anchor.  
+The USD estimate uses a reference rate of **$0.04 per credit**, inferred from the published GPT‑6.2 credit and USD billing rates. Set `--credit-usd-rate <amount>` to use your own USD rate. Use payment history for the amount you paid for credits. [OpenAI pricing](https://learn.chatgpt.com/docs/pricing)  
 A signed-in ChatGPT account can contribute a Codex balance in credits. Each run carries the readings forward from the output JSON or a supplied snapshot. For API Platform or Daybreak, use `--credit-balances-json <path>` to import dated USD readings. Keep the same label for each wallet over time. Use a day (`YYYY-MM-DD`) or a UTC ISO timestamp.
 
 ```json
@@ -193,6 +196,7 @@ The default output directory is `outputs/codex-usage`. Set `--out` to write the 
 | `--payments-json <path>` | Override monthly payments with a `{"YYYY-MM": amount}` JSON object in USD. |
 | `--refresh-payments` | Bypass the payment history cache. |
 | `--credit-balances-json <path>` | Import dated OpenAI Platform or Daybreak credit balances in USD. |
+| `--credit-usd-rate <amount>` | Set the estimated USD value per ChatGPT credit. Defaults to `0.04`. |
 | `--platform-analytics` | Enable live Platform collection and include saved Codex API-key logins. |
 | `--no-platform-analytics` | Skip live Platform requests. Saved exports still load. |
 | `--platform-json <path>` | Import a Platform Activity or Costs export. Repeat for multiple files. |

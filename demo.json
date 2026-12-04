@@ -147353,6 +147353,446 @@
         "balance": 49.03
       }
     ],
+    "creditUsageEvents": [
+      {
+        "fingerprint": "31ca291c69f862d6c4c71e1d3ca0f53d27b1d37630c469d0400ffb0f22018083",
+        "date": "2026-09-29",
+        "productSurface": "desktop_app",
+        "creditAmount": 42.19
+      },
+      {
+        "fingerprint": "439d9f3ed5fd043cb7583a3838003a0050edb729ec22edd81b92b7f2418b96c8",
+        "date": "2026-09-30",
+        "productSurface": "desktop_app",
+        "creditAmount": 24.38
+      },
+      {
+        "fingerprint": "09001a25d7e5dae962e8bd08aefb98115f692ef25e3f2ed4a210bdee194c215a",
+        "date": "2026-10-01",
+        "productSurface": "desktop_app",
+        "creditAmount": 6.57
+      },
+      {
+        "fingerprint": "c4d088e1a87c91c9938ab79ce5ada11519fbc926f12be75c241e96c379d9feae",
+        "date": "2026-10-01",
+        "productSurface": "cli",
+        "creditAmount": 5.01
+      },
+      {
+        "fingerprint": "908c229c2c9c0ea2d47d06de00aaf92c6f1a50f91aa2ffb372d665c0044d3806",
+        "date": "2026-10-02",
+        "productSurface": "desktop_app",
+        "creditAmount": 43.76
+      },
+      {
+        "fingerprint": "6f8ca7518dd140c62b8883ff86161b3ad30555e3cb464b15699efeaa7202bdfe",
+        "date": "2026-10-03",
+        "productSurface": "desktop_app",
+        "creditAmount": 25.95
+      },
+      {
+        "fingerprint": "76286991842d34d4548a7b9c743182b79d7aa7a0bd804a2b70c91363a32c7577",
+        "date": "2026-10-04",
+        "productSurface": "desktop_app",
+        "creditAmount": 8.14
+      },
+      {
+        "fingerprint": "9ed41947112001acdf78ab4db7f58bc14ad1ff09565a2d04966325f1a886fd69",
+        "date": "2026-10-04",
+        "productSurface": "cli",
+        "creditAmount": 8.82
+      },
+      {
+        "fingerprint": "4e0957e996d804fa22fec325b58ba73f50f15449744bd3cbf97862b89ca9aaae",
+        "date": "2026-10-06",
+        "productSurface": "desktop_app",
+        "creditAmount": 27.52
+      },
+      {
+        "fingerprint": "620d6096234752719bf0eb3222a16ffcf0af3cfd93288bef1785baead1124c48",
+        "date": "2026-10-07",
+        "productSurface": "desktop_app",
+        "creditAmount": 9.71
+      },
+      {
+        "fingerprint": "ad96f907c21e7678ab4ef08cfc9748a480bbf7fdbbc3b200b98601b4308a5ef6",
+        "date": "2026-10-07",
+        "productSurface": "cli",
+        "creditAmount": 2.63
+      },
+      {
+        "fingerprint": "5cc7eed9dac8543ce8f2f0df4fda199394d1046f3e51a61e4db76665d53e38e9",
+        "date": "2026-10-08",
+        "productSurface": "desktop_app",
+        "creditAmount": 46.9
+      },
+      {
+        "fingerprint": "1031ec108d37e60e1b30de575c4c918ce247cf258d128ff3ceddd00c91588c61",
+        "date": "2026-10-09",
+        "productSurface": "desktop_app",
+        "creditAmount": 29.09
+      },
+      {
+        "fingerprint": "74823e0096df51819e674aa1b9f08cb66c829de08816359521729bb55df349df",
+        "date": "2026-10-10",
+        "productSurface": "cli",
+        "creditAmount": 6.44
+      },
+      {
+        "fingerprint": "8395457b5be8118cc157679de7c8d906c006c8f106e845ecb8414b2ae2ace045",
+        "date": "2026-10-10",
+        "productSurface": "desktop_app",
+        "creditAmount": 11.28
+      },
+      {
+        "fingerprint": "7ba83cdb3d862a3a64be5c5761c3be7b2b4284ef18079f6d4ece24439fc11d73",
+        "date": "2026-10-11",
+        "productSurface": "desktop_app",
+        "creditAmount": 48.47
+      },
+      {
+        "fingerprint": "c22bcbe3b47e6b261e2a9bd0e053c6354022f5d7c717b9633d466f4ebc0d5799",
+        "date": "2026-10-13",
+        "productSurface": "desktop_app",
+        "creditAmount": 12.85
+      },
+      {
+        "fingerprint": "ca4ff28df5ed943c4d70830b20fadb5c8c0103ee36eebc0d8201d8505c549d4a",
+        "date": "2026-10-13",
+        "productSurface": "cli",
+        "creditAmount": 10.25
+      },
+      {
+        "fingerprint": "8b35535f3e813269879e0b0e7a63ac524feecd9dfa7ef77d553bb43c188b3011",
+        "date": "2026-10-14",
+        "productSurface": "desktop_app",
+        "creditAmount": 50.04
+      },
+      {
+        "fingerprint": "c0248f261e8d0c90fb02da6d43aa4e1be334478c1dc905181d2508f45faa2e4d",
+        "date": "2026-10-15",
+        "productSurface": "desktop_app",
+        "creditAmount": 32.23
+      },
+      {
+        "fingerprint": "0484b24900e73b9ea5e75f1c0363733c3ff26215dc664d2ee532b274232f4568",
+        "date": "2026-10-16",
+        "productSurface": "cli",
+        "creditAmount": 4.06
+      },
+      {
+        "fingerprint": "29a3359ba8ca579c63c5de366a822e8a4816238bcc12fdc425611df2bb55bced",
+        "date": "2026-10-16",
+        "productSurface": "desktop_app",
+        "creditAmount": 14.42
+      },
+      {
+        "fingerprint": "21cc027602665f1b368cda20561a6d8b4e5ef3824de876002198e08a26b0d299",
+        "date": "2026-10-17",
+        "productSurface": "desktop_app",
+        "creditAmount": 51.61
+      },
+      {
+        "fingerprint": "43f41ba39746cd2e445d26b3134b4bcb6e82751787c9fcde0afb92aaeb2f81ea",
+        "date": "2026-10-18",
+        "productSurface": "desktop_app",
+        "creditAmount": 33.8
+      },
+      {
+        "fingerprint": "044ce76132452bd4295ce689b99470d7be0949c59213557ef1b9d5d4beb525f8",
+        "date": "2026-10-20",
+        "productSurface": "desktop_app",
+        "creditAmount": 53.18
+      },
+      {
+        "fingerprint": "1332df1724ced80d207f1ebb57d52ca2bfe059148cce5ca1a1cfdac94ac7c12c",
+        "date": "2026-10-21",
+        "productSurface": "desktop_app",
+        "creditAmount": 35.37
+      },
+      {
+        "fingerprint": "a3787f75bedf4d4fd6f64f0aa777407471deee8d7afc8d88255822b620329f49",
+        "date": "2026-10-22",
+        "productSurface": "cli",
+        "creditAmount": 1.68
+      },
+      {
+        "fingerprint": "d87ca5494da002bded82981dd55ffc91669222f5ddc0534fc2e622b32970e665",
+        "date": "2026-10-22",
+        "productSurface": "desktop_app",
+        "creditAmount": 17.56
+      },
+      {
+        "fingerprint": "4a0fae0203bc9f86234cf31f9874a7461b4404fdc6d3d4222c72016451a93a7f",
+        "date": "2026-10-23",
+        "productSurface": "desktop_app",
+        "creditAmount": 54.75
+      },
+      {
+        "fingerprint": "3f5241b5f7dbdd4645d682ef8920230b606b59f5864341436e910d1deab6a591",
+        "date": "2026-10-24",
+        "productSurface": "desktop_app",
+        "creditAmount": 36.94
+      },
+      {
+        "fingerprint": "18e5582fc002bda2e274f6e97d2f1c4420e74662bc40bbada59873caf012ac06",
+        "date": "2026-10-25",
+        "productSurface": "cli",
+        "creditAmount": 5.49
+      },
+      {
+        "fingerprint": "e24faddcef09ab933a5ec60f327b8b766162d6c8464810a28fc8763c0bb5b2a6",
+        "date": "2026-10-25",
+        "productSurface": "desktop_app",
+        "creditAmount": 19.13
+      },
+      {
+        "fingerprint": "d88a902f0670317d687cd2e5ac6dc7a302ea8bea4724b6225d12519cb12b19dc",
+        "date": "2026-10-27",
+        "productSurface": "desktop_app",
+        "creditAmount": 38.51
+      },
+      {
+        "fingerprint": "c54884866f7b65d0888bb164fe32b6dc619eac38ee064dbd1599373ec59eb4ad",
+        "date": "2026-10-28",
+        "productSurface": "desktop_app",
+        "creditAmount": 20.7
+      },
+      {
+        "fingerprint": "c723b2eb3a6d567bc4308dc9c435f6f51dc8cec6939b91bf156381f1461efe5b",
+        "date": "2026-10-28",
+        "productSurface": "cli",
+        "creditAmount": 9.3
+      },
+      {
+        "fingerprint": "bcb5ecbbb122b26560f91a287fc7d28d3d2afc08cd47621acfb58337dd7f8a23",
+        "date": "2026-10-29",
+        "productSurface": "desktop_app",
+        "creditAmount": 57.89
+      },
+      {
+        "fingerprint": "387676674157f2532cc824ea3c29a92ed9f5ebabf81a82ceab270ea1dd98a653",
+        "date": "2026-10-30",
+        "productSurface": "desktop_app",
+        "creditAmount": 40.08
+      },
+      {
+        "fingerprint": "4c12106d2007dc96f03978710b7124ca7a8ab32aa7512d4517c9003983344bf4",
+        "date": "2026-10-31",
+        "productSurface": "desktop_app",
+        "creditAmount": 22.27
+      },
+      {
+        "fingerprint": "83ce5e9db3aa77935eb8728a2a77ea57924b834b75eeebbd906db7017e7aaf79",
+        "date": "2026-10-31",
+        "productSurface": "cli",
+        "creditAmount": 3.11
+      },
+      {
+        "fingerprint": "579591f8f8550a18663eb70a917b931d069706c6cfd82d1a8186ac9d6428edb8",
+        "date": "2026-11-01",
+        "productSurface": "desktop_app",
+        "creditAmount": 59.46
+      },
+      {
+        "fingerprint": "04473cd3e7985d39b6d0989051d140f48dd29497364747b03b9ccc90b994b3d9",
+        "date": "2026-11-03",
+        "productSurface": "cli",
+        "creditAmount": 6.92
+      },
+      {
+        "fingerprint": "da442aa47ed9e57af8a6640dc8bbb62f6a5d798939790c55e0d01075dec7bf17",
+        "date": "2026-11-03",
+        "productSurface": "desktop_app",
+        "creditAmount": 23.84
+      },
+      {
+        "fingerprint": "1588e7aee0b646183d640dcf36ddb6fa3694c6f5612d92e0572efd9b9f0ba52d",
+        "date": "2026-11-04",
+        "productSurface": "desktop_app",
+        "creditAmount": 6.03
+      },
+      {
+        "fingerprint": "adfa3404869ebf3a48bdb84b2bd789379a32026233ca3f297dbf951f8f25e867",
+        "date": "2026-11-05",
+        "productSurface": "desktop_app",
+        "creditAmount": 43.22
+      },
+      {
+        "fingerprint": "88ed629929d137667bcafe660bea882d1a277b1007361ada0be87b898e6bd5e0",
+        "date": "2026-11-06",
+        "productSurface": "desktop_app",
+        "creditAmount": 25.41
+      },
+      {
+        "fingerprint": "f00c3502ca68ac1d64bc87793e177b1950848a56e7cb1d6ccfc903f3c5cf2a33",
+        "date": "2026-11-06",
+        "productSurface": "cli",
+        "creditAmount": 10.73
+      },
+      {
+        "fingerprint": "12b57b19abf6f00478d74df4f0a8e450df276ece8f6999ca35a4f20c35c77422",
+        "date": "2026-11-07",
+        "productSurface": "desktop_app",
+        "creditAmount": 7.6
+      },
+      {
+        "fingerprint": "cdad9d44de4a4162d0fd5e0851f8120af87d71f7cbb8680561b5e77ae940ca62",
+        "date": "2026-11-08",
+        "productSurface": "desktop_app",
+        "creditAmount": 44.79
+      },
+      {
+        "fingerprint": "9f305b29f91e04f19ee581098251667931ef393774a79319daf71af1dc8b3946",
+        "date": "2026-11-10",
+        "productSurface": "desktop_app",
+        "creditAmount": 9.17
+      },
+      {
+        "fingerprint": "34df35761aa166385164f0bf926d0b2b7bc9a3878523109a50989a9f1d4f304d",
+        "date": "2026-11-11",
+        "productSurface": "desktop_app",
+        "creditAmount": 46.36
+      },
+      {
+        "fingerprint": "7ff4731b5609c26c54ec5846328fc9507be4f0445c59269e2a5f5a112beb6c7c",
+        "date": "2026-11-12",
+        "productSurface": "desktop_app",
+        "creditAmount": 28.55
+      },
+      {
+        "fingerprint": "8c5ccae8ae469cb6d189db773cd96c4d1cda49414d18d9e4c59775113661a45a",
+        "date": "2026-11-12",
+        "productSurface": "cli",
+        "creditAmount": 8.35
+      },
+      {
+        "fingerprint": "7ce24844c336e07c398098f180688fc8c246d6e08f3c20cba59683667298ab51",
+        "date": "2026-11-13",
+        "productSurface": "desktop_app",
+        "creditAmount": 10.74
+      },
+      {
+        "fingerprint": "3f8c863acc6ce9815ea948b131e0ea7728070f8b5bd11265099a2269ac394861",
+        "date": "2026-11-14",
+        "productSurface": "desktop_app",
+        "creditAmount": 47.93
+      },
+      {
+        "fingerprint": "375b12c879be9f0adda4564fa566b26de30106e07c0bbcec8882b36a10a0b622",
+        "date": "2026-11-15",
+        "productSurface": "cli",
+        "creditAmount": 2.16
+      },
+      {
+        "fingerprint": "7563a2e4f017987254605944f42ea549750eaa7e6b0d94c63a049553bccf36ea",
+        "date": "2026-11-15",
+        "productSurface": "desktop_app",
+        "creditAmount": 30.12
+      },
+      {
+        "fingerprint": "528e0aec1096a3b7538fc636c409d834c226b7f2184326635dfca3419321e5ec",
+        "date": "2026-11-17",
+        "productSurface": "desktop_app",
+        "creditAmount": 49.5
+      },
+      {
+        "fingerprint": "1e48e7acd1f7ad252bcf912a304846f91771adcb12b2d24211b71a8bc7f6a145",
+        "date": "2026-11-18",
+        "productSurface": "desktop_app",
+        "creditAmount": 31.69
+      },
+      {
+        "fingerprint": "4fc20c16cd9209f1c75fc0bc63a9573843a04205280432763d2cad7e9ba50c90",
+        "date": "2026-11-18",
+        "productSurface": "cli",
+        "creditAmount": 5.97
+      },
+      {
+        "fingerprint": "ec37080b726a3545b6aa28275735ef44c7d6a30b0dffc4a2ff9e8230e5993544",
+        "date": "2026-11-19",
+        "productSurface": "desktop_app",
+        "creditAmount": 13.88
+      },
+      {
+        "fingerprint": "257af6298e37be8380647085aeaac409bbfcfe17d5b8148b89a6aa611db477cb",
+        "date": "2026-11-20",
+        "productSurface": "desktop_app",
+        "creditAmount": 51.07
+      },
+      {
+        "fingerprint": "1e5335a0471d2a2fe1c9a353cb6c14c03ef21f390fe490c3f5b8dfbc8cf1a9be",
+        "date": "2026-11-21",
+        "productSurface": "desktop_app",
+        "creditAmount": 33.26
+      },
+      {
+        "fingerprint": "76686559bd19d39a83ebe4a70785228a873464c1b8458139bb20fdd95d755378",
+        "date": "2026-11-21",
+        "productSurface": "cli",
+        "creditAmount": 9.78
+      },
+      {
+        "fingerprint": "1a67534dc7766a277f10c80013f9363452677fad49015b053f841f8810b67431",
+        "date": "2026-11-22",
+        "productSurface": "desktop_app",
+        "creditAmount": 15.45
+      },
+      {
+        "fingerprint": "1ba2bacc8d16f300d722a9dcb09340ac4f046187b02a4d08e036bacfb601b1f3",
+        "date": "2026-11-24",
+        "productSurface": "desktop_app",
+        "creditAmount": 34.83
+      },
+      {
+        "fingerprint": "75b8b0939969c1e469a1b9391656dd9591cd7a0020098e6d479a8b5b268ddf16",
+        "date": "2026-11-24",
+        "productSurface": "cli",
+        "creditAmount": 3.59
+      },
+      {
+        "fingerprint": "40b5939b69268fce1e0b393ff1af15ffc4803779f6ef689f451c1d53e9cf6276",
+        "date": "2026-11-25",
+        "productSurface": "desktop_app",
+        "creditAmount": 17.02
+      },
+      {
+        "fingerprint": "5f429aa9c172b52fd7351969ce1d43b38e85891c51d9e6c2a6cdd380bf4341fa",
+        "date": "2026-11-26",
+        "productSurface": "desktop_app",
+        "creditAmount": 54.21
+      },
+      {
+        "fingerprint": "7bad40d97db1942794ebf3de343a37af4137e36ade2123e8cab4ea93f7b3d01f",
+        "date": "2026-11-27",
+        "productSurface": "desktop_app",
+        "creditAmount": 36.4
+      },
+      {
+        "fingerprint": "f152155a772baeefb35e20ae92c7922c4f29003a9b0d0660f256fcb178d14b7d",
+        "date": "2026-11-27",
+        "productSurface": "cli",
+        "creditAmount": 7.4
+      },
+      {
+        "fingerprint": "cf1b1a17ab46aae35a04842c5075b5bc8bda0eb8883744590784ac87f8cdd27c",
+        "date": "2026-11-28",
+        "productSurface": "desktop_app",
+        "creditAmount": 18.59
+      },
+      {
+        "fingerprint": "98c63ce5b4e17f52ed689b7fa97817b8a753f4fa6b559b3fdab5adb5e7a62f54",
+        "date": "2026-11-29",
+        "productSurface": "desktop_app",
+        "creditAmount": 55.78
+      },
+      {
+        "fingerprint": "99af0bdda26d50616cae0af5aff77653e36501200db16d2bc552aecaa1f4d835",
+        "date": "2026-12-01",
+        "productSurface": "desktop_app",
+        "creditAmount": 20.16
+      }
+    ],
     "accountLabel": "Demo Codex account"
   },
   "payments": {

@@ -5,6 +5,11 @@ import { join } from "node:path";
 
 import { collectRolloutEvents } from "../src/rollouts";
 import {
+  filterWhamAnalyticsRange,
+  loadWhamAnalytics,
+  mergeWhamAccounts,
+} from "../src/analytics-api";
+import {
   creditSeries,
   observationRuntimeSource,
   renderObservationSvg,
@@ -15,6 +20,129 @@ import { buildDemoDataset } from "../scripts/generate-demo";
 import { loadUsageDatasets, mergeUsageDatasets } from "../src/usage-json";
 import { parseArgs } from "../src/cli";
 import { EDM115_THEME } from "../src/theme";
+
+test("WHAM usage reconstructs balances backwards while preserving recorded readings and later evidence", async () => {
+  const route = "/backend-api/wham/usage/credit-usage-events";
+  const originalId = "private-usage-event";
+  let requests = 0;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path === "/backend-api/wham/usage") return Response.json({ credits: { balance: "100" } });
+      if (path !== route) return Response.json({ data: [] });
+      expect(request.headers.get("ChatGPT-Account-Id")).toBe("private-test-account");
+      requests++;
+      return Response.json({
+        data: [
+          {
+            date: "2026-11-02",
+            product_surface: "desktop_app",
+            credit_amount: 18.84686,
+            usage_id: originalId,
+          },
+          {
+            date: "2026-11-02",
+            product_surface: "cli",
+            credit_amount: 1.15314,
+            usage_id: "second",
+          },
+          {
+            date: "2026-11-03",
+            product_surface: "desktop_app",
+            credit_amount: -0.5,
+            usage_id: "adjustment",
+          },
+          { date: "2026-11-04", product_surface: "cli", credit_amount: 5, usage_id: "fourth" },
+          { date: "2026-11-31", product_surface: "cli", credit_amount: 200, usage_id: "invalid" },
+        ],
+      });
+    },
+  });
+  try {
+    const options = {
+      noApi: false,
+      baseUrl: `http://127.0.0.1:${server.port}/backend-api`,
+      auth: {
+        accessToken: "fixture",
+        accountId: "private-test-account",
+        sourceHome: "fixture-home",
+      },
+      from: "2026-11-01",
+      to: "2026-11-09",
+      sections: ["credits"] as const,
+    };
+    const analytics = (await loadWhamAnalytics(options))!;
+    expect(requests).toBe(1);
+    expect(analytics.creditUsageEvents).toHaveLength(4);
+    expect(analytics.creditBalances?.[0]?.balance).toBe(100);
+    expect(JSON.stringify(analytics)).not.toContain(originalId);
+    expect(JSON.stringify(analytics)).not.toContain("private-test-account");
+
+    const newest = { observedAt: "2026-11-05T20:00:00Z", balance: 100 };
+    analytics.creditBalances = [newest];
+    const older = {
+      ...analytics,
+      creditBalances: [{ observedAt: "2026-11-02T20:00:00Z", balance: 120 }],
+      creditUsageEvents: analytics.creditUsageEvents!.filter((row) => row.date === "2026-11-02"),
+    };
+    const separateAccount = {
+      ...analytics,
+      accountId: "different-account-scope",
+      accountLabel: "Account B",
+    };
+    const merged = mergeWhamAccounts([analytics, older, separateAccount])!;
+    expect(merged.accounts?.map((row) => row.creditUsageEvents?.length)).toEqual([4, 4]);
+    const unscoped = mergeWhamAccounts([
+      { ...older, accountId: undefined },
+      { ...analytics, accountId: undefined },
+    ])!;
+    expect(unscoped.creditBalances).toEqual(older.creditBalances);
+    expect(unscoped.creditUsageEvents).toEqual(older.creditUsageEvents);
+
+    const demo = await buildDemoDataset();
+    demo.analytics = filterWhamAnalyticsRange(merged, "2026-11-01", "2026-11-03");
+    const [daily, otherAccount] = creditSeries(demo);
+    expect(daily.points.map(({ value, inferred }) => [value, inferred])).toEqual([
+      [140, true],
+      [120, false],
+      [105, true],
+      [100, true],
+      [100, false],
+    ]);
+    expect(otherAccount.points.slice(0, 3).map(({ value }) => value)).toEqual([124.5, 104.5, 105]);
+    expect(daily.points[1].detail).toContain("desktop app · 18.84686 credits");
+    expect(daily.summary).toContain("100 credits · 2026-11-05 UTC · 4.00 USD estimated");
+    const [weekly] = creditSeries(demo, "2026-11-01", "2026-11-03", "weekly");
+    expect(weekly.points.map(({ value }) => value)).toEqual([140, 105]);
+    expect(creditSeries(demo, "2026-11-03", "2026-11-03", "cumulative")[0].points[0].value).toBe(
+      105,
+    );
+
+    demo.creditUsdRate = parseArgs(["collect", "--credit-usd-rate", "0.05"]).creditUsdRate;
+    const input = join(mkdtempSync(join(tmpdir(), "codex-credit-events-")), "usage-data.json");
+    writeFileSync(input, JSON.stringify(demo));
+    const rebuilt = mergeUsageDatasets(loadUsageDatasets([input, input]), {
+      timezone: demo.timezone,
+      from: null,
+      to: null,
+    });
+    expect(rebuilt.creditUsdRate).toBe(0.05);
+    const exports = renderExtendedChartSvgs(rebuilt, ["credits"]).filter(({ name }) =>
+      name.startsWith("codex-credit-balance-"),
+    );
+    expect(exports.map(({ name }) => name)).toEqual([
+      "codex-credit-balance-1",
+      "codex-credit-balance-2",
+    ]);
+    expect(exports[0].svg).toContain("5.00 USD estimated");
+    await loadWhamAnalytics({ ...options, sections: ["speed"] });
+    expect(requests).toBe(1);
+  } finally {
+    server.stop(true);
+  }
+});
 
 test("rollout timing pairs completed turns and measures timed assistant messages separately", async () => {
   const home = mkdtempSync(join(tmpdir(), "codex-timings-"));

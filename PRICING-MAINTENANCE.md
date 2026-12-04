@@ -17,12 +17,15 @@ Use the [OpenAI pricing reference](https://developers.openai.com/api/docs/pricin
 
 ## Verify the refresh
 
+Run `bun run pricing:check` to compare the bundled Markdown with the live OpenAI page. The command prints a unified diff and exits with status `1` when they differ. If OpenAI does not return Markdown, it reports an inconclusive check, matching the GitHub Action.
+
 1. Compare the refreshed snapshot with the live Markdown and verify the affected rows in the parsed catalog. For a dated change, inspect the day before and the first effective day. Include a live load before the cutoff when the new rate is already published
 2. Reuse an existing regression test when it catches the same failure. A routine row update can use the snapshot comparison and a one-off catalog check. Keep a test when it distinguishes a new parser layout, rate boundary, precedence rule or fallback from a plausible wrong result. Use representative rows with different values, and take expected rates and dates from the source
 3. Regenerate the demo when catalog membership or metadata changes. Review the diff for unintended changes to historical usage or totals
 4. Run the following checks and smoke-test a live pricing load when the parser changes. Check the source, warnings and representative prices to distinguish an official parse from a fallback
 
 ```sh
+bun run pricing:check
 bun test tests/pricing.test.ts
 bun run demo
 bun test

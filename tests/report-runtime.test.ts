@@ -13,9 +13,9 @@ const {
   roiCurveSegments,
   sampleLabelIndexes,
   summarizeTokenComposition,
-} = new Function(`${reportRuntimeSource()}\nreturn __codexReportRuntime;`)() as typeof import(
-  "../src/report-runtime"
-);
+} = new Function(
+  `${reportRuntimeSource()}\nreturn __codexReportRuntime;`,
+)() as typeof import("../src/report-runtime");
 
 test("rangeForPreset keeps rolling presets Codex-anchored and expands only All time to payment months", () => {
   const codexDates = ["2026-01-20", "2026-08-09"];

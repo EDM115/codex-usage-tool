@@ -7,6 +7,7 @@ import type {
   LocalThreadSummary,
 } from "./types";
 import type { ReportSection } from "./sections";
+import { mergeCreditUsageEvents, normalizeCreditUsageEvents } from "./credit-usage";
 import {
   codexCreditBalance,
   isCreditBalanceObservation,
@@ -46,6 +47,7 @@ export async function loadWhamAnalytics(options: {
   const sections = new Set(
     options.sections ?? [
       "chats",
+      "credits",
       "limits-feature",
       "limits-model",
       "limits-surface",
@@ -74,7 +76,7 @@ export async function loadWhamAnalytics(options: {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${options.auth.accessToken}`,
     Accept: "application/json",
-    "User-Agent": "codex-usage-tool/4.0",
+    "User-Agent": "codex-usage-tool/4.1",
     Referer: "https://chatgpt.com/codex/cloud/settings/analytics",
   };
 
@@ -91,6 +93,8 @@ export async function loadWhamAnalytics(options: {
       { key: "tasksArchived", url: endpoints.tasksArchived },
     ];
     if (wantsLimits) requests.push({ key: "planHistory", url: endpoints.planLimitHistory });
+    if (sections.has("credits"))
+      requests.push({ key: "creditUsageEvents", url: endpoints.creditUsageEvents });
     if (sections.has("chats") && threadSelection.queries.length > 0)
       requests.push({
         key: "threadUsage",
@@ -130,7 +134,8 @@ export async function loadWhamAnalytics(options: {
     const errors = [
       ...new Set(
         results.flatMap(({ key, response }) =>
-          !response.ok && !(key === "planHistory" && response.status === 404)
+          !response.ok &&
+          !(response.status === 404 && (key === "planHistory" || key === "creditUsageEvents"))
             ? [response.error]
             : [],
         ),
@@ -139,6 +144,9 @@ export async function loadWhamAnalytics(options: {
     const analytics = normalizeWhamAnalytics(
       {
         usage: first("usage"),
+        creditUsageEvents: results.find(
+          ({ key, response }) => key === "creditUsageEvents" && response.ok,
+        )?.response.value,
         tasks: { current: first("tasksCurrent"), archived: first("tasksArchived") },
         dailyTokenUsageBreakdown: combined("dailyBreakdown"),
         workspaceUsageCounts: combined("workspaceCounts"),
@@ -159,7 +167,7 @@ export async function loadWhamAnalytics(options: {
 
     const credits = analytics.usage?.credits;
     const balance = codexCreditBalance(credits?.balance);
-    if (accountId && !credits?.unlimited && balance !== undefined) {
+    if (!credits?.unlimited && balance !== undefined) {
       analytics.creditBalances = [{ observedAt: new Date().toISOString(), balance }];
     }
 
@@ -178,6 +186,7 @@ function endpointMap(baseUrl: string, from: string, to: string): Record<string, 
 
   return {
     usage: `${base}/wham/usage`,
+    creditUsageEvents: `${base}/wham/usage/credit-usage-events`,
     tasksCurrent: `${base}/wham/tasks/list?limit=20&task_filter=current`,
     tasksArchived: `${base}/wham/tasks/list?limit=20&task_filter=archived`,
     dailyTokenUsageBreakdown: `${base}/wham/usage/daily-token-usage-breakdown?${query}`,
@@ -318,10 +327,12 @@ function normalizeWhamAnalytics(
       ),
     )!;
   const usage = normalizeUsage(raw?.usage ?? raw?.whamUsage ?? raw?.usageResponse);
-  const creditBalances =
-    typeof raw?.accountId === "string" && Array.isArray(raw?.creditBalances)
-      ? mergeCreditObservations(raw.creditBalances.filter(isCreditBalanceObservation))
-      : undefined;
+  const creditBalances = Array.isArray(raw?.creditBalances)
+    ? mergeCreditObservations(raw.creditBalances.filter(isCreditBalanceObservation))
+    : undefined;
+  const creditUsageEvents = normalizeCreditUsageEvents(
+    raw?.creditUsageEvents ?? raw?.credit_usage_events,
+  );
   const dailyTokenUsageBreakdown = normalizeDailyBreakdown(
     raw?.dailyTokenUsageBreakdown ?? raw?.daily_token_usage_breakdown,
   );
@@ -371,6 +382,7 @@ function normalizeWhamAnalytics(
     endpoints,
     usage,
     creditBalances,
+    creditUsageEvents,
     dailyTokenUsageBreakdown,
     planLimitHistory,
     pluginUsage,
@@ -419,6 +431,9 @@ export function mergeWhamAccounts(snapshots: WhamAnalytics[]): WhamAnalytics | u
     const chats = new Set(
       scoped.flatMap((snapshot) => snapshot.topChats?.chats.map((chat) => chat.threadId) ?? []),
     );
+    const creditFingerprints = new Set(
+      scoped.flatMap((snapshot) => snapshot.creditUsageEvents?.map((row) => row.fingerprint) ?? []),
+    );
     const fallback = unscoped
       .map((snapshot) => {
         const filtered = normalizeWhamAnalytics(
@@ -443,6 +458,9 @@ export function mergeWhamAccounts(snapshots: WhamAnalytics[]): WhamAnalytics | u
               ...snapshot.skillUsage,
               data: snapshot.skillUsage.data.filter((row) => !dates.skill.has(row.date)),
             },
+            creditUsageEvents: snapshot.creditUsageEvents?.filter(
+              (row) => !creditFingerprints.has(row.fingerprint),
+            ),
             topChats: snapshot.topChats && {
               ...snapshot.topChats,
               chats: snapshot.topChats.chats.filter((chat) => !chats.has(chat.threadId)),
@@ -466,7 +484,9 @@ export function mergeWhamAccounts(snapshots: WhamAnalytics[]): WhamAnalytics | u
             snapshot.workspaceUsageCounts,
             snapshot.pluginUsage,
             snapshot.skillUsage,
-          ].some((metric) => metric?.data.length) || snapshot.topChats?.chats.length,
+          ].some((metric) => metric?.data.length) ||
+          snapshot.topChats?.chats.length ||
+          snapshot.creditUsageEvents?.length,
       );
     if (fallback.length) groups.set(undefined, fallback);
     else groups.delete(undefined);
@@ -625,6 +645,11 @@ function sumMetricRows<T extends object>(rows: T[], key: (row: T) => string): T[
 function mergeWhamAccountSnapshots(snapshots: WhamAnalytics[]): WhamAnalytics | undefined {
   const primary = snapshots.find((snapshot) => snapshot.fetched) ?? snapshots[0];
   if (!primary) return undefined;
+  // Keep the balance and usage from the same snapshot when the account scope is unknown
+  const unscopedCredits = primary.accountId
+    ? undefined
+    : (snapshots.find((snapshot) => snapshot.creditBalances?.length) ??
+      snapshots.find((snapshot) => snapshot.creditUsageEvents !== undefined));
   const byDate = <T extends { date: string }>(
     pick: (snapshot: WhamAnalytics) => { data: T[] } | undefined,
   ): T[] => {
@@ -695,7 +720,12 @@ function mergeWhamAccountSnapshots(snapshots: WhamAnalytics[]): WhamAnalytics | 
     usage: newest((snapshot) => snapshot.usage),
     creditBalances: primary.accountId
       ? mergeCreditObservations(snapshots.flatMap((snapshot) => snapshot.creditBalances ?? []))
-      : undefined,
+      : unscopedCredits?.creditBalances,
+    creditUsageEvents: mergeCreditUsageEvents(
+      primary.accountId
+        ? snapshots.map((snapshot) => snapshot.creditUsageEvents)
+        : [unscopedCredits?.creditUsageEvents],
+    ),
     tasks: newest((snapshot) => snapshot.tasks),
     error: primary.error,
   };
@@ -760,6 +790,7 @@ export function filterWhamAnalyticsRange(
     accountLabel: snapshot.accountLabel,
     usage: snapshot.usage,
     creditBalances: snapshot.creditBalances,
+    creditUsageEvents: snapshot.creditUsageEvents,
     tasks: snapshot.tasks,
     error: snapshot.error,
   };

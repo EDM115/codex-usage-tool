@@ -9,11 +9,7 @@ import { emptyPaymentHistory } from "../src/payments";
 import { parseArgs } from "../src/cli";
 import { loadPricing } from "../src/pricing";
 import { renderChartSvg, renderHeatmapSvg, renderRoiSvg } from "../src/render";
-import {
-  BUILTIN_CODEX_THEMES,
-  EDM115_THEME,
-  resolveUsageThemes,
-} from "../src/theme";
+import { BUILTIN_CODEX_THEMES, EDM115_THEME, resolveUsageThemes } from "../src/theme";
 
 test("theme resolution defaults to EDM115 without a usable config", () => {
   const result = resolveUsageThemes([]);

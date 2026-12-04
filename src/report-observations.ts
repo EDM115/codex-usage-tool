@@ -1,4 +1,4 @@
-import type { TimingSample, UsageDataset, UsageTheme } from "./types";
+import type { TimingSample, UsageDataset, UsageTheme, WhamAnalytics } from "./types";
 import { codexCreditBalance } from "./observations";
 import type { UsageTrendMode } from "./report-runtime";
 import { escapeHtml } from "./util";
@@ -9,6 +9,7 @@ type ObservationPoint = {
   detail: string;
   interactiveDetail?: string;
   observedAt?: string;
+  inferred?: boolean;
 };
 export type ObservationSeries = {
   name: string;
@@ -209,6 +210,73 @@ function observationMedian(values: number[]): number | undefined {
   return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
 }
 
+function codexBalancePoints(account: WhamAnalytics, usdRate: number): ObservationPoint[] {
+  const anchors = new Map<string, NonNullable<WhamAnalytics["creditBalances"]>[number]>();
+  for (const reading of account.creditBalances ?? []) {
+    const date = reading.observedAt.slice(0, 10);
+    const previous = anchors.get(date);
+    if (!previous || Date.parse(reading.observedAt) > Date.parse(previous.observedAt))
+      anchors.set(date, reading);
+  }
+  const dates = [...anchors.keys()].sort();
+  const latest = dates.at(-1);
+  if (!latest) return [];
+
+  const usage = new Map<string, Map<string, number>>();
+  for (const event of account.creditUsageEvents ?? []) {
+    if (event.date > latest) continue;
+    const surfaces = usage.get(event.date) ?? new Map<string, number>();
+    surfaces.set(
+      event.productSurface,
+      (surfaces.get(event.productSurface) ?? 0) + event.creditAmount,
+    );
+    usage.set(event.date, surfaces);
+  }
+  const firstUsage = [...usage.keys()].sort()[0];
+  const credits = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
+  const point = (date: string, value: number, anchorDate: string): ObservationPoint => {
+    const observedAt = anchors.get(date)?.observedAt;
+    const detail = [
+      observedAt
+        ? "Reported ChatGPT balance"
+        : `Estimated end-of-day balance · ${date} · anchored to ${anchorDate}`,
+      `${formatObservationMoney(value * usdRate)} USD estimated`,
+    ];
+    const surfaces = [...(usage.get(date) ?? [])].sort(([a], [b]) => a.localeCompare(b));
+    if (surfaces.length) {
+      detail.push(
+        `Reported use that day · ${credits.format(surfaces.reduce((total, [, amount]) => total + amount, 0))} credits`,
+      );
+      for (const [surface, amount] of surfaces) {
+        detail.push(`${surface.replaceAll("_", " ")} · ${credits.format(amount)} credits`);
+      }
+    }
+    return { date, value, observedAt, inferred: !observedAt, detail: detail.join("\n") };
+  };
+  if (!firstUsage) return dates.map((date) => point(date, anchors.get(date)!.balance, date));
+
+  const dayMs = 86_400_000;
+  const oldest = Date.parse(firstUsage) - dayMs;
+  const reconstructed: ObservationPoint[] = [];
+  let anchorDate = latest;
+  let balance = anchors.get(latest)!.balance;
+  // Walk from end of day to end of the prior day, resetting at each actual reading
+  for (let timestamp = Date.parse(latest); timestamp >= oldest; timestamp -= dayMs) {
+    const date = new Date(timestamp).toISOString().slice(0, 10);
+    const reading = anchors.get(date);
+    if (reading) {
+      balance = reading.balance;
+      anchorDate = date;
+    }
+    reconstructed.push(point(date, balance, anchorDate));
+    balance += [...(usage.get(date)?.values() ?? [])].reduce((total, amount) => total + amount, 0);
+  }
+  return dates
+    .filter((date) => Date.parse(date) < oldest)
+    .map((date) => point(date, anchors.get(date)!.balance, date))
+    .concat(reconstructed.reverse());
+}
+
 export function creditSeries(
   dataset: UsageDataset,
   from = "",
@@ -217,15 +285,12 @@ export function creditSeries(
 ): ObservationSeries[] {
   const analytics = dataset.analytics;
   const accounts = analytics?.accounts ?? (analytics ? [analytics] : []);
+  const usdRate = dataset.creditUsdRate ?? 0.04;
+  const rateBasis = dataset.creditUsdRate === undefined ? "reference" : "configured";
   const series: ObservationSeries[] = [];
   for (const [index, account] of accounts.entries()) {
     const credits = account.usage?.credits;
-    const points = (account.creditBalances ?? []).map(({ observedAt, balance }) => ({
-      date: observedAt,
-      value: balance,
-      detail: "ChatGPT usage snapshot",
-    }));
-    points.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+    const points = codexBalancePoints(account, usdRate);
     const latest = points.at(-1);
     const balance = codexCreditBalance(credits?.balance);
     if (!latest && credits?.unlimited !== true && balance === undefined) continue;
@@ -234,14 +299,16 @@ export function creditSeries(
       credits?.unlimited === true
         ? "Current balance is unlimited"
         : !latest
-          ? `${displayObservation(balance!)} credits reported, date unavailable`
+          ? `${displayObservation(balance!)} credits reported, date unavailable · ${formatObservationMoney(balance! * usdRate)} USD estimated`
           : "";
     series.push({
       name: `codex-credit-balance-${index + 1}`,
       title,
       unit: "credits",
       summary,
-      description: "Balance reported by ChatGPT for this account",
+      description: points.some(({ inferred }) => inferred)
+        ? `Outlined points mark reported balances. Other days are estimated by adding back reported usage, so missing top-ups or adjustments can affect the estimate. USD uses a ${rateBasis} rate of ${usdRate} per credit.`
+        : `Balance reported by ChatGPT for this account. USD uses a ${rateBasis} rate of ${usdRate} per credit.`,
       mode,
       points,
     });
@@ -268,16 +335,26 @@ export function creditSeries(
   }
   return series.map((chart) => {
     const periods = new Map<string, ObservationPoint>();
+    let latestDay = "";
     for (const point of chart.points) {
       const day = point.date.slice(0, 10);
       if ((from && day < from) || (to && day > to)) continue;
+      latestDay = day;
       const date = observationPeriod(day, mode);
-      periods.set(date, { ...point, date, observedAt: point.date });
+      periods.set(date, {
+        ...point,
+        date,
+        observedAt: point.inferred ? undefined : (point.observedAt ?? point.date),
+      });
     }
     const points = [...periods.values()];
     const latest = points.at(-1);
+    const estimatedUsd =
+      latest && chart.unit === "credits"
+        ? ` · ${formatObservationMoney(latest.value * usdRate)} USD estimated`
+        : "";
     const summary = latest
-      ? `Latest in selected dates · ${displayObservation(latest.value, chart.unit)} ${chart.unit} · ${latest.observedAt!.slice(0, 10)} UTC`
+      ? `${latest.inferred ? "Estimated balance" : "Latest in selected dates"} · ${displayObservation(latest.value, chart.unit)} ${chart.unit} · ${latestDay} UTC${estimatedUsd}`
       : chart.points.length
         ? ""
         : chart.summary;
@@ -379,13 +456,17 @@ export function renderObservationSvg(
       `${date}\n${display(point.value, chart.unit)} ${chart.unit}\n${detail}${observation}`,
     ).replaceAll("\n", "&#10;");
   });
+  const hasInferred = points.some(({ inferred }) => inferred);
   const marks = points
     .map((point, index) => {
       const label = interactive ? "" : `<title>${details[index]}</title>`;
+      const recorded = point.inferred === false && hasInferred;
+      const outline = recorded ? ` stroke="${colors.text}" stroke-width="1.5"` : "";
       if (style === "bar" && point.value !== 0) {
-        return `<rect x="${point.x - barWidth / 2}" y="${Math.min(point.y, zero)}" width="${barWidth}" height="${Math.abs(point.y - zero)}">${label}</rect>`;
+        const anchor = recorded ? `<circle cx="${point.x}" cy="${point.y}" r="3"${outline}/>` : "";
+        return `<rect x="${point.x - barWidth / 2}" y="${Math.min(point.y, zero)}" width="${barWidth}" height="${Math.abs(point.y - zero)}">${label}</rect>${anchor}`;
       }
-      return `<circle cx="${point.x}" cy="${point.y}" r="${points.length > 150 ? 1.6 : 3.2}">${label}</circle>`;
+      return `<circle cx="${point.x}" cy="${point.y}" r="${recorded || points.length <= 150 ? 3.2 : 1.6}"${outline}>${label}</circle>`;
     })
     .join("");
   const runs: (typeof points)[] = [];
@@ -468,6 +549,7 @@ export function observationRuntimeSource(): string {
     observationPeriod,
     observationMedian,
     timingSeries,
+    codexBalancePoints,
     creditSeries,
     observationDates,
     renderObservationSvg,

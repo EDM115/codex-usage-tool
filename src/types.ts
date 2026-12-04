@@ -164,6 +164,13 @@ export type WhamUsageResponse = {
 
 export type CreditBalanceObservation = { observedAt: string; balance: number };
 
+export type WhamCreditUsageEvent = {
+  fingerprint: string;
+  date: string;
+  productSurface: string;
+  creditAmount: number;
+};
+
 export type ExternalCreditBalance = CreditBalanceObservation & {
   wallet: "api-platform" | "daybreak";
   label: string;
@@ -247,6 +254,7 @@ export type WhamAnalytics = {
   error?: string;
   usage?: WhamUsageResponse;
   creditBalances?: CreditBalanceObservation[];
+  creditUsageEvents?: WhamCreditUsageEvent[];
   dailyTokenUsageBreakdown?: {
     units?: string;
     groupBy?: string;
@@ -440,6 +448,7 @@ export type PaymentHistory = {
 export type UsageDataset = {
   schemaVersion: number;
   generatedAt: string;
+  creditUsdRate?: number;
   timezone: string;
   sourceMode: SourceMode;
   dateRange: {
@@ -563,6 +572,7 @@ export type CliOptions = {
   analyticsJson?: string;
   paymentsJson?: string;
   creditBalancesJson?: string;
+  creditUsdRate?: number;
   platformAnalytics?: boolean;
   platformJsons: string[];
   theme?: ThemeChoice;

@@ -41,7 +41,7 @@ export async function loadProfile(options: {
   try {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${options.auth.accessToken}`,
-      "User-Agent": "codex-usage-tool/4.0",
+      "User-Agent": "codex-usage-tool/4.1",
       Accept: "application/json",
     };
 
