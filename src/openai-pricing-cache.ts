@@ -242,6 +242,8 @@ For GPT‑6.2 Astra, GPT‑6.2 Sol, GPT‑6.1 Terra, and GPT‑6 Luna, model tok
 
 Regional processing (data residency) endpoints are charged a 10% uplift for models released on or after March 5, 2026. FedRAMP endpoints are also charged a 10% uplift. Priority processing was renamed Fast mode on July 30, 2026.
 
+Requests processed with Private Inference incur a 40% uplift on the model’s standard token rates. For access, contact your OpenAI account team.
+
   
 
 

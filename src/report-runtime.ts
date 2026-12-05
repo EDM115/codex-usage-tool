@@ -645,7 +645,7 @@ export function reportRuntimeSource(): string {
     renderUsageTrend,
   ];
   const exports =
-    "rangeForPreset, sampleLabelIndexes, workspaceSurfaceName, mergeSurfaceRows, summarizeTokenComposition, buildRoiMetrics, roiCurveSegments, buildUsageTrend, formatTrendCost, renderUsageTrend, USAGE_TREND_SIZE";
+    "isIsoDay, rangeForPreset, sampleLabelIndexes, workspaceSurfaceName, mergeSurfaceRows, summarizeTokenComposition, buildRoiMetrics, roiCurveSegments, buildUsageTrend, formatTrendCost, renderUsageTrend, USAGE_TREND_SIZE";
   return `const __codexReportRuntime = (() => {\nconst USAGE_TREND_SIZE = ${JSON.stringify(USAGE_TREND_SIZE)};\n${functions.map((fn) => fn.toString()).join("\n")}\nreturn { ${exports} };\n})();\nconst { ${exports} } = __codexReportRuntime;`;
 }
 

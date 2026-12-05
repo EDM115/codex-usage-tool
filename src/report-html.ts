@@ -1254,17 +1254,18 @@ export function renderReportHtml(
     }
 
     function selectTheme(id) {
+      if (!setTheme(id)) return;
+      closeThemePicker(true);
+      render();
+    }
+
+    function setTheme(id) {
       const option = dataset.availableThemes.find(function (candidate) { return candidate.id === id; });
-      if (!option) return;
+      if (!option) return false;
       themeChoice = option.id;
       themePickerLabel.textContent = option.id;
       if (themeNoteValue) themeNoteValue.textContent = option.id + ' from ' + option.theme.source;
-      closeThemePicker(true);
-      applyTheme(option.theme);
-    }
-
-    function applyTheme(nextTheme) {
-      theme = nextTheme;
+      theme = option.theme;
       const root = document.documentElement;
       const colors = theme.colors;
       root.style.colorScheme = themeColorScheme(colors.bg);
@@ -1280,7 +1281,7 @@ export function renderReportHtml(
       colors.cells.forEach(function (color, index) { root.style.setProperty('--cell' + index, color); });
       root.style.setProperty('--font-ui', theme.fonts.ui);
       root.style.setProperty('--font-code', theme.fonts.code);
-      render();
+      return true;
     }
 
     function themeColorScheme(bg) {
@@ -1318,7 +1319,10 @@ export function renderReportHtml(
       toDateDisplay.textContent = formatDisplayDate(toDateValue) || 'End';
     }
 
-    function setCustomRange() {
+    function setCustomRange(from, to) {
+      fromDateValue = from;
+      toDateValue = to;
+      updateDateDisplays();
       const custom = rangePresetEl.querySelector('option[value="custom"]');
       if (custom) custom.hidden = false;
       rangePresetEl.value = 'custom';
@@ -1337,27 +1341,18 @@ export function renderReportHtml(
         return false;
       }
 
-      if (kind === 'from') {
-        fromDateValue = value;
-      } else {
-        toDateValue = value;
-      }
-
-      updateDateDisplays();
-      setCustomRange();
+      setCustomRange(nextFrom, nextTo);
       render();
       return true;
     }
 
-    function applyPreset(preset) {
-      if (preset === 'custom') return;
+    function setPresetRange(preset) {
       const availableDates = preset === 'all' || !reportDates.length ? reportDates.concat(observedDates) : reportDates;
       const range = rangeForPreset(availableDates, preset, paymentEntryMonths);
       clearDateErrors();
       fromDateValue = range.from;
       toDateValue = range.to;
       updateDateDisplays();
-      render();
     }
 
     function openCalendar(picker) {
@@ -3065,19 +3060,61 @@ export function renderReportHtml(
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
     }
 
-    modeEl.addEventListener('change', render);
-    for (const [id, draw] of [['platformView', renderPlatform], ['heatmapView', renderIntensityCard], ...viewRenderers]) {
-      document.getElementById(id)?.addEventListener('change', function () { queueChart(id, draw); });
-    }
-    platformSource?.addEventListener('change', function () {
+    function updatePlatformViews() {
       const previous = platformView.value;
       const options = platformViewsBySource[Number(platformSource.value)];
       platformView.replaceChildren(...options.map(({ name, label }) => new Option(label, name)));
       if (options.some(({ name }) => name === previous)) platformView.value = previous;
+    }
+
+    const cardViewControls = [['platformView', renderPlatform], ['heatmapView', renderIntensityCard], ...viewRenderers];
+
+    function applyUrlOptions() {
+      const params = new URLSearchParams(window.location.search);
+      function selectFromUrl(control) {
+        if (!control) return false;
+        const value = params.get(control.id);
+        if (value === null || !Array.from(control.options).some((option) => option.value === value && !option.hidden && !option.disabled)) return false;
+        control.value = value;
+        return true;
+      }
+
+      setTheme(params.get('theme'));
+      selectFromUrl(modeEl);
+      selectFromUrl(chartStyleEl);
+      if (selectFromUrl(platformSource)) updatePlatformViews();
+      for (const [id] of cardViewControls) selectFromUrl(document.getElementById(id));
+
+      const exactCounts = params.get('rawCounts');
+      if (exactCounts === 'true' || exactCounts === '1') rawCountsEl.checked = true;
+      if (exactCounts === 'false' || exactCounts === '0') rawCountsEl.checked = false;
+
+      if (selectFromUrl(rangePresetEl)) setPresetRange(rangePresetEl.value);
+      const from = params.get('from');
+      const to = params.get('to');
+      const validFrom = from !== null && (from === '' || isIsoDay(from));
+      const validTo = to !== null && (to === '' || isIsoDay(to));
+      if (!validFrom && !validTo) return;
+      const nextFrom = validFrom ? from : fromDateValue;
+      const nextTo = validTo ? to : toDateValue;
+      if (nextFrom && nextTo && nextFrom > nextTo) return;
+      setCustomRange(nextFrom, nextTo);
+    }
+
+    modeEl.addEventListener('change', render);
+    for (const [id, draw] of cardViewControls) {
+      document.getElementById(id)?.addEventListener('change', function () { queueChart(id, draw); });
+    }
+    platformSource?.addEventListener('change', function () {
+      updatePlatformViews();
       queueChart('platformSource', renderPlatform);
     });
     chartStyleEl.addEventListener('change', render);
-    rangePresetEl.addEventListener('change', function () { applyPreset(rangePresetEl.value); });
+    rangePresetEl.addEventListener('change', function () {
+      if (rangePresetEl.value === 'custom') return;
+      setPresetRange(rangePresetEl.value);
+      render();
+    });
     fromDateButton.addEventListener('click', function () { openCalendar(fromPickerEl); });
     toDateButton.addEventListener('click', function () { openCalendar(toPickerEl); });
     fromPickerEl.addEventListener('input', function () { commitDateValue('from', fromPickerEl.value, fromPickerEl); });
@@ -3137,6 +3174,7 @@ export function renderReportHtml(
       costStat.addEventListener('blur', hideTip);
       costStat.addEventListener('keydown', function (event) { if (event.key === 'Escape') hideTip(); });
     }
+    applyUrlOptions();
     render();
     }
     const reportRoot = document.getElementById('report');

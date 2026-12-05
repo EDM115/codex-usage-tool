@@ -144,6 +144,34 @@ The report starts with a 30-day view ending at the latest covered usage date. Ch
 
 HTML and chart exports use the first available Codex config if it specifies a usable palette or bundled theme name (the fallback is **EDM115**, a theme of my own). Set `--theme` when generating a report or switch themes in the HTML report.
 
+### Open a report with preset options
+
+Append query parameters to the report URL to select options on load, including when opening a local HTML file.
+
+```text
+usage-report.html?theme=catppuccin-latte&rangePreset=90d&mode=weekly&rawCounts=true&messagesDimension=surface
+usage-report.html?from=2026-09-01&to=2026-12-01&chartStyle=area&limitDimension=credits
+```
+
+| Parameter | Values |
+|---|---|
+| `theme` | Theme ID shown in the picker, such as `EDM115` or `catppuccin-latte` |
+| `mode` | `daily`, `weekly`, `cumulative` |
+| `chartStyle` | `auto`, `bar`, `area` |
+| `rangePreset` | `7d`, `30d`, `90d`, `all` |
+| `from`, `to` | Custom boundaries in `YYYY-MM-DD` format. A supplied boundary overrides the preset, and an empty value clears that boundary |
+| `rawCounts` | `true` or `1` for exact counts, `false` or `0` for abbreviated counts |
+| `heatmapView` | `daily`, `local` |
+| `attributionDimension` | `feature`, `model`, `surface`, `turn` |
+| `toolActivityView` | `plugins`, `skills`, `local` |
+| `messagesDimension` | `model`, `surface` |
+| `delegationView` | `tokens`, `fan-out` |
+| `limitDimension` | `feature`, `model`, `surface`, `turn`, `headroom`, `context`, `credits` |
+| `platformSource` | Source index in dropdown order, starting at `0` |
+| `platformView` | View ID available for the selected source, such as `platform-tokens`, `platform-cost-usd` or `platform-coverage` |
+
+Omitted, invalid and unavailable options fall back to the report defaults. A reversed custom range falls back to the selected preset or the default date range.
+
 ### Credit usage and balances
 
 In **Plan usage history → Credit balances**, each Codex account chart starts from its reported balance and adds back later credit usage to estimate earlier end-of-day balances. A recorded reading takes precedence when available. Hover a point to see its source, estimated USD value and any usage reported for that day by product surface. Missing purchases, grants or adjustments can affect the estimates.  
