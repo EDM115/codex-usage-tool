@@ -1,6 +1,6 @@
 {
   "name": "codex-usage-tool",
-  "version": "4.1.1",
+  "version": "4.1.2",
   "private": true,
   "description": "Generate self-contained Codex usage reports from local .codex files and dashboard APIs",
   "homepage": "https://github.com/EDM115/codex-usage-tool#readme",
@@ -43,12 +43,12 @@
     "usage": "bun src/cli.ts"
   },
   "dependencies": {
-    "@noble/ciphers": "^2.4.0",
+    "@noble/ciphers": "^2.5.0",
     "@resvg/resvg-js": "^2.6.2"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "playwright-core": "^1.65.2",
+    "playwright-core": "^1.66.0",
     "typescript": "^7.0.2"
   }
 }

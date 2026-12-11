@@ -806,6 +806,7 @@ export function renderReportHtml(
         <div class="section-title">
           <h2>Return on investment</h2>
           <p class="section-copy">ChatGPT payments count in full on their payment date, month-only amounts use the first of the month</p>
+          <p class="section-copy">The monthly chart includes activity from the first day of the start month through the selected end date</p>
           ${dataset.authentication?.homes.some((home) => home.mode === "api-key") ? '<p class="section-copy">API-key usage is estimated from local history, API-platform payments are not included</p>' : ""}
         </div>
         <div class="section-actions">${downloadMenu("roi")}</div>
@@ -1482,7 +1483,8 @@ export function renderReportHtml(
 
       roiUnavailable.hidden = true;
       roiContent.hidden = false;
-      const metrics = buildRoiMetrics(filteredDaily(dataset.roiDaily || dataset.daily), paymentsByDate, fromDateValue, toDateValue);
+      const daily = dataset.roiDaily || dataset.daily;
+      const metrics = buildRoiMetrics(daily, paymentsByDate, fromDateValue, toDateValue);
       roiPaid.textContent = money(metrics.amountPaid);
       roiValue.textContent = money(metrics.estimatedApiValue);
       roiCoverage.textContent = metrics.valueCoveragePercent == null ? 'N/A' : percent(metrics.valueCoveragePercent);
@@ -1492,14 +1494,18 @@ export function renderReportHtml(
       roiStatus.style.color = metrics.color;
       roiStatusDot.style.background = metrics.color;
       roiStatusText.textContent = metrics.status === 'positive' ? 'API-equivalent value exceeds spend' : metrics.status === 'negative' ? 'Spend exceeds API-equivalent value' : 'Spend and API-equivalent value are equal after cent rounding';
-      renderRoiChart(metrics);
+      const chartFrom = fromDateValue.slice(0, 7) + '-01';
+      const chartMetrics = chartFrom === fromDateValue ? metrics : buildRoiMetrics(daily, paymentsByDate, chartFrom, toDateValue);
+      renderRoiChart(chartMetrics.monthly, chartFrom);
     }
 
-    function renderRoiChart(metrics) {
-      const months = metrics.monthly;
-      const monthsWithEvidence = new Set(filteredDaily().map(function (day) { return day.date.slice(0, 7); }));
+    function renderRoiChart(months, chartFrom) {
+      const monthsWithEvidence = new Set();
+      dataset.daily.forEach(function (day) {
+        if (day.date >= chartFrom && day.date <= toDateValue) monthsWithEvidence.add(day.date.slice(0, 7));
+      });
       paymentDates.forEach(function (date) {
-        if (date >= fromDateValue && date <= toDateValue) monthsWithEvidence.add(date.slice(0, 7));
+        if (date >= chartFrom && date <= toDateValue) monthsWithEvidence.add(date.slice(0, 7));
       });
       const width = 920, height = 330, left = 78, right = 78, top = 30, bottom = 48;
       const chartW = width - left - right, chartH = height - top - bottom;
@@ -1545,7 +1551,7 @@ export function renderReportHtml(
         return segments;
       };
       const monthIndexes = new Map(months.map(function (month, index) { return [month.month, index]; }));
-      const roiSegments = roiCurveSegments(metrics.monthly).flatMap(function (segment) {
+      const roiSegments = roiCurveSegments(months).flatMap(function (segment) {
         const points = segment.map(function (month) {
           const index = monthIndexes.get(month.month);
           const x = months.length <= 1 ? left + chartW / 2 : left + index / (months.length - 1) * chartW;

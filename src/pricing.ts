@@ -32,7 +32,7 @@ export type PricingLoadResult = {
 
 const OPENAI_PRICING_URL = "https://developers.openai.com/api/docs/pricing.md";
 const MODELS_DEV_URL = "https://models.dev/api.json";
-const BUNDLED_PRICING_DATE = "2026-12-03";
+const BUNDLED_PRICING_DATE = "2026-12-11";
 const HISTORICAL_PRICING_SOURCE = "historical OpenAI pricing cache";
 // https://developers.openai.com/api/docs/pricing, published Pacific calendar date
 const ULTRAFAST_LIST_START = "2027-03-01";
@@ -178,6 +178,40 @@ const RETIRED_OPENAI_PRICING_MARKDOWN = {
 | gpt-image-1-mini | Text | $1.00 | - | $0.10 |
 | chatgpt-image-latest | Image | $4.00 | $16.00 | $1.00 |
 | chatgpt-image-latest | Text | $2.50 | $5.00 | $0.63 |
+`,
+  // December 11, 2026 shutdown, https://developers.openai.com/api/docs/deprecations
+  "2026-12-03": `
+### Standard pricing data
+| Model | Input | Output | Cached input |
+| --- | --- | --- | --- |
+| gpt-5 | $1.25 | $10.00 | $0.125 |
+| gpt-5-mini | $0.25 | $2.00 | $0.025 |
+| gpt-5-nano | $0.05 | $0.40 | $0.005 |
+| gpt-5-pro | $15.00 | $120.00 | - |
+| o3-pro | $20.00 | $80.00 | - |
+| o3 | $2.00 | $8.00 | $0.50 |
+### Batch pricing data
+| Model | Input | Output | Cached input |
+| --- | --- | --- | --- |
+| gpt-5 | $0.625 | $5.00 | $0.0625 |
+| gpt-5-mini | $0.125 | $1.00 | $0.0125 |
+| gpt-5-nano | $0.025 | $0.20 | $0.0025 |
+| gpt-5-pro | $7.50 | $60.00 | - |
+| o3-pro | $10.00 | $40.00 | - |
+| o3 | $1.00 | $4.00 | - |
+### Flex pricing data
+| Model | Input | Output | Cached input |
+| --- | --- | --- | --- |
+| gpt-5 | $0.625 | $5.00 | $0.0625 |
+| gpt-5-mini | $0.125 | $1.00 | $0.0125 |
+| gpt-5-nano | $0.025 | $0.20 | $0.0025 |
+| o3 | $1.00 | $4.00 | $0.25 |
+### Fast pricing data
+| Model | Input | Output | Cached input |
+| --- | --- | --- | --- |
+| gpt-5 | $2.50 | $20.00 | $0.25 |
+| gpt-5-mini | $0.45 | $3.60 | $0.045 |
+| o3 | $3.50 | $14.00 | $0.875 |
 `,
 };
 
@@ -1699,8 +1733,9 @@ function applyOpenAiAliases(table: Map<string, ModelPricing>, officialKeys: Set<
 
   for (const key of table.keys()) {
     const canonical = key.replace(/-(?:codex(?:-max)?|chat-latest)$/, "");
+    if (canonical === key) continue;
 
-    if (canonical !== key && officialKeys.has(canonical)) {
+    if (officialKeys.has(canonical) || table.get(canonical)?.source.startsWith(HISTORICAL_PRICING_SOURCE)) {
       explicitAliases.set(key, canonical);
     }
   }

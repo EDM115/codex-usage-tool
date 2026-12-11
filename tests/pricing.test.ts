@@ -1039,7 +1039,7 @@ test("split pricing tables retain official legacy rows and separate Batch and Fl
   for (const [model, input, cached, output] of [
     ["gpt-5.1", 1.25, 0.125, 10],
     ["gpt-5.4-mini", 0.75, 0.075, 4.5],
-    ["o3", 2, 0.5, 8],
+    ["gpt-4o", 2.5, 1.25, 10],
   ] as const) {
     expect(pricing.table.get(model)?.source).toBe("developers.openai.com/api/docs/pricing.md");
     expect(pricing.table.get(model)?.tiers?.standard?.short).toMatchObject({
@@ -1051,8 +1051,6 @@ test("split pricing tables retain official legacy rows and separate Batch and Fl
   expect(pricing.table.get("gpt-5.4-mini")?.tiers?.batch?.short.outputPerMillion).toBe(2.25);
   expect(pricing.table.get("gpt-5.4-mini")?.tiers?.flex?.short.outputPerMillion).toBe(2.25);
   expect(pricing.table.get("gpt-5.4-mini")?.tiers?.priority?.short.outputPerMillion).toBe(9);
-  expect(pricing.table.get("o3")?.tiers?.batch?.short.cachedInputPerMillion).toBeUndefined();
-  expect(pricing.table.get("o3")?.tiers?.flex?.short.cachedInputPerMillion).toBe(0.25);
   expect(pricing.table.get("gpt-5.2-pro")?.tiers).not.toHaveProperty("flex");
   expect(pricing.table.get("gpt-6.1-sol")?.tiers?.flex?.long?.outputPerMillion).toBe(7.5);
   expect(pricing.table.get("gpt-6-astra-law")?.tiers?.standard?.short).toMatchObject({
@@ -1212,6 +1210,40 @@ test("retired rows preserve historical rates and only the tiers OpenAI offered",
   expect(pricingAt(pricing.catalog, "gpt-5.5-cyber-preview", "2026-11-06")?.outputPerMillion).toBe(
     75,
   );
+});
+
+test("December 11 removals retain their published tiers in live and bundled catalogs", async () => {
+  const [bundled, live] = await Promise.all([
+    loadPricing({ source: "bundled" }),
+    loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-12-11"),
+  ]);
+  const inputRates = {
+    "gpt-5": { standard: 1.25, batch: 0.625, flex: 0.625, priority: 2.5 },
+    "gpt-5-mini": { standard: 0.25, batch: 0.125, flex: 0.125, priority: 0.45 },
+    "gpt-5-nano": { standard: 0.05, batch: 0.025, flex: 0.025 },
+    "gpt-5-pro": { standard: 15, batch: 7.5 },
+    o3: { standard: 2, batch: 1, flex: 1, priority: 3.5 },
+    "o3-pro": { standard: 20, batch: 10 },
+  };
+
+  for (const { catalog, table } of [bundled, live]) {
+    for (const [model, expected] of Object.entries(inputRates)) {
+      const historical = pricingAt(catalog, model, "2026-12-10");
+      expect(historical?.source).toBe("historical OpenAI pricing cache 2026-12-03");
+      expect(
+        Object.fromEntries(
+          Object.entries(historical?.tiers ?? {}).map(([tier, rates]) => [tier, rates.short.inputPerMillion]),
+        ),
+      ).toEqual(expected);
+      expect(pricingAt(catalog, model, "2026-12-11")).toEqual(historical);
+    }
+    const o3 = pricingAt(catalog, "o3", "2026-12-10");
+    expect(o3?.tiers?.standard?.short).toMatchObject({ cachedInputPerMillion: 0.5, outputPerMillion: 8 });
+    expect(o3?.tiers?.batch?.short.cachedInputPerMillion).toBeUndefined();
+    expect(o3?.tiers?.flex?.short.cachedInputPerMillion).toBe(0.25);
+    expect(table.get("gpt-5-codex")?.aliasFor).toBe("gpt-5");
+    expect(table.get("gpt-5-chat-latest")?.aliasFor).toBe("gpt-5");
+  }
 });
 
 test("retired image pricing preserves text and image rates and the original Batch cutoff", async () => {

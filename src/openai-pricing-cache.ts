@@ -1,4 +1,4 @@
-// Checked-in fallback for https://developers.openai.com/api/docs/pricing.md, refreshed 2026-12-03
+// Checked-in fallback for https://developers.openai.com/api/docs/pricing.md, refreshed 2026-12-11
 // Runtime loading parses the same TextTokenPricingTables components from the live Markdown first
 export const OPENAI_PRICING_MARKDOWN_CACHE = String.raw`
 # Pricing
@@ -57,16 +57,10 @@ Standard
 | gpt-5.2 | $1.75 | $14.00 | $0.175 |
 | gpt-5.2-pro | $21.00 | $168.00 | - |
 | gpt-5.1 | $1.25 | $10.00 | $0.125 |
-| gpt-5 | $1.25 | $10.00 | $0.125 |
-| gpt-5-mini | $0.25 | $2.00 | $0.025 |
-| gpt-5-nano | $0.05 | $0.40 | $0.005 |
-| gpt-5-pro | $15.00 | $120.00 | - |
 | gpt-4.1 | $2.00 | $8.00 | $0.50 |
 | gpt-4.1-mini | $0.40 | $1.60 | $0.10 |
 | gpt-4o | $2.50 | $10.00 | $1.25 |
 | gpt-4o-mini | $0.15 | $0.60 | $0.075 |
-| o3-pro | $20.00 | $80.00 | - |
-| o3 | $2.00 | $8.00 | $0.50 |
 
     
 
@@ -103,16 +97,10 @@ Batch
 | gpt-5.2 | $0.875 | $7.00 | $0.0875 |
 | gpt-5.2-pro | $10.50 | $84.00 | - |
 | gpt-5.1 | $0.625 | $5.00 | $0.0625 |
-| gpt-5 | $0.625 | $5.00 | $0.0625 |
-| gpt-5-mini | $0.125 | $1.00 | $0.0125 |
-| gpt-5-nano | $0.025 | $0.20 | $0.0025 |
-| gpt-5-pro | $7.50 | $60.00 | - |
 | gpt-4.1 | $1.00 | $4.00 | - |
 | gpt-4.1-mini | $0.20 | $0.80 | - |
 | gpt-4o | $1.25 | $5.00 | - |
 | gpt-4o-mini | $0.075 | $0.30 | - |
-| o3-pro | $10.00 | $40.00 | - |
-| o3 | $1.00 | $4.00 | - |
 
     
 
@@ -146,15 +134,11 @@ Flex
 | gpt-5.4-nano | $0.10 | $0.625 | $0.01 |
 | gpt-5.2 | $0.875 | $7.00 | $0.0875 |
 | gpt-5.1 | $0.625 | $5.00 | $0.0625 |
-| gpt-5 | $0.625 | $5.00 | $0.0625 |
-| gpt-5-mini | $0.125 | $1.00 | $0.0125 |
-| gpt-5-nano | $0.025 | $0.20 | $0.0025 |
-| o3 | $1.00 | $4.00 | $0.25 |
 
       
 
 
-\* Flex remains available on the models listed here as we wind down the beta. We won’t be adding Flex to new models. We’ll publish the retirement date in the [Flex processing guide](https://developers.openai.com/api/docs/guides/flex-processing) once confirmed.
+\* Flex remains available on the models listed here as we wind down the beta. We won’t be adding Flex to new models. We’ll publish the retirement date in the [Flex processing guide](https://developers.openai.com/api/docs/guides/flex-processing.md) once confirmed.
 
       
 
@@ -189,13 +173,10 @@ Fast
 | gpt-5.4-mini | $1.50 | $9.00 | $0.15 |
 | gpt-5.2 | $3.50 | $28.00 | $0.35 |
 | gpt-5.1 | $2.50 | $20.00 | $0.25 |
-| gpt-5 | $2.50 | $20.00 | $0.25 |
-| gpt-5-mini | $0.45 | $3.60 | $0.045 |
 | gpt-4.1 | $3.50 | $14.00 | $0.875 |
 | gpt-4.1-mini | $0.70 | $2.80 | $0.175 |
 | gpt-4o | $4.25 | $17.00 | $2.125 |
 | gpt-4o-mini | $0.25 | $1.00 | $0.125 |
-| o3 | $3.50 | $14.00 | $0.875 |
 
     
 
@@ -238,7 +219,7 @@ For GPT-6.2 Astra and GPT-6.2 Sol, Ultrafast costs 3 times the Standard rate thr
   
 
 
-For GPT‑6.2 Astra, GPT‑6.2 Sol, GPT‑6.1 Terra, and GPT‑6 Luna, model token rates for [eligible background requests](https://developers.openai.com/api/docs/guides/background#use-discounted-completion-windows) are 30% below Standard for the 2‑hour completion window and 40% below Standard for the 8‑hour completion window.
+For GPT‑6.2 Astra, GPT‑6.2 Sol, GPT‑6.1 Terra, and GPT‑6 Luna, model token rates for [eligible background requests](https://developers.openai.com/api/docs/guides/background.md#use-discounted-completion-windows) are 30% below Standard for the 2‑hour completion window and 40% below Standard for the 8‑hour completion window.
 
 Regional processing (data residency) endpoints are charged a 10% uplift for models released on or after March 5, 2026. FedRAMP endpoints are also charged a 10% uplift. Priority processing was renamed Fast mode on July 30, 2026.
 
@@ -297,7 +278,7 @@ Standard
 | gpt-image-2 | Image | $8.00 | $30.00 | $2.00 |
 | gpt-image-2 | Text | $5.00 | - | $1.25 |
 
-Cached input rates for GPT Image 2 and GPT-Image-2.5 only apply to images generated with the Responses API. [Learn more](https://developers.openai.com/api/docs/guides/image-generation#cached-input-pricing).
+Cached input rates for GPT Image 2 and GPT-Image-2.5 only apply to images generated with the Responses API. [Learn more](https://developers.openai.com/api/docs/guides/image-generation.md#cached-input-pricing).
 
     
 
@@ -323,7 +304,7 @@ Batch
 | gpt-image-2 | Image | $4.00 | $15.00 | $1.00 |
 | gpt-image-2 | Text | $2.50 | - | $0.625 |
 
-Cached input rates for GPT Image 2 and GPT-Image-2.5 only apply to images generated with the Responses API. [Learn more](https://developers.openai.com/api/docs/guides/image-generation#cached-input-pricing).
+Cached input rates for GPT Image 2 and GPT-Image-2.5 only apply to images generated with the Responses API. [Learn more](https://developers.openai.com/api/docs/guides/image-generation.md#cached-input-pricing).
 
 
 
@@ -331,7 +312,7 @@ Cached input rates for GPT Image 2 and GPT-Image-2.5 only apply to images genera
 
 
 
-For image generation cost estimates, use the [calculator in the image generation guide](https://developers.openai.com/api/docs/guides/image-generation#calculating-costs).
+For image generation cost estimates, use the [calculator in the image generation guide](https://developers.openai.com/api/docs/guides/image-generation.md#calculating-costs).
 
 
 
@@ -558,7 +539,7 @@ Web search content tokens are tokens retrieved from the search index and fed to 
 For \`gpt-4o-mini\` and \`gpt-4.1-mini\` with the non-preview web search tool, search content tokens are billed as a fixed block of 8,000 input tokens per call.
 
 File search tool call pricing applies to the Responses API only.
-Container pricing includes [Hosted Shell](https://developers.openai.com/api/docs/guides/tools-shell#hosted-shell-quickstart) and [Code Interpreter](https://developers.openai.com/api/docs/guides/tools-code-interpreter).
+Container pricing includes [Hosted Shell](https://developers.openai.com/api/docs/guides/tools-shell.md#hosted-shell-quickstart) and [Code Interpreter](https://developers.openai.com/api/docs/guides/tools-code-interpreter.md).
 Eligible container sessions will be billed by the minute, with a 5-minute minimum per session.
 
 
@@ -602,7 +583,7 @@ Prices per 1M tokens.
 
 Fine-tuning is closed to new users. Existing users can continue training for the coming months.
 Fine-tuned models remain available for inference until their base models are deprecated.
-[Deprecation timeline](https://developers.openai.com/api/docs/deprecations#update-to-openais-self-serve-fine-tuning).
+[Deprecation timeline](https://developers.openai.com/api/docs/deprecations.md#update-to-openais-self-serve-fine-tuning).
 
   
 

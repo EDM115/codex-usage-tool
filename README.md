@@ -190,7 +190,7 @@ For OpenAI Platform, record the remaining amount from [Billing overview](https:/
 
 ### Subscription ROI and estimated costs
 
-**Return on investment** compares recorded Codex payments with the API-equivalent value of Codex usage in the same date range. Each payment counts in full on its recorded date. Month-only payments use the first day of the month. Platform charges appear in the API Platform views and combined trend. ROI and `cost-estimate.csv` use Codex data.
+**Return on investment** compares recorded Codex payments with the API-equivalent value of Codex usage. The summary uses the selected dates. The monthly chart includes payments and usage from the first day of the start month through the selected end date. Each payment counts in full on its recorded date. Month-only payments use the first day of the month. Platform charges appear in the API Platform views and combined trend. ROI and `cost-estimate.csv` use Codex data.
 - `Value coverage = estimated API value / amount paid × 100`.
 - `ROI = (estimated API value - amount paid) / amount paid × 100`.
 - Both show `N/A` when selected spend is zero. Missing payment evidence appears as unavailable. All time includes months with payments and no recorded Codex usage.
