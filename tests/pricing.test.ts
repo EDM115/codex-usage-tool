@@ -948,6 +948,44 @@ test("GPT-6.2 uses published Ultrafast rates before and after the promotion", as
   }
 });
 
+test("December 11 models launch with Fast pricing and only GPT-6.3 Astra supports Batch", async () => {
+  for (const pricing of [
+    await loadPricing({ source: "bundled" }),
+    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-12-10"),
+    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-12-12"),
+  ]) {
+    expect(primaryModelAt(pricing.catalog, "2026-12-11")).toBe("gpt-6.2-sol");
+    for (const [model, input, output, cached] of [
+      ["gpt-6.3-astra", 8, 40, 0.4],
+      ["gpt-6.3-astra-healthcare", 8, 40, 0.4],
+      ["gpt-6.1-terra-healthcare", 1, 5, 0.05],
+      ["gpt-6-luna-healthcare", 0.1, 0.5, 0.01],
+    ] as const) {
+      expect(pricingAt(pricing.catalog, model, "2026-12-10")).toBeUndefined();
+      const release = pricingAt(pricing.catalog, model, "2026-12-11");
+      expect(release?.effectiveFrom).toBe("2026-12-11");
+      expect(release?.model).toBe(model);
+      const tiers = release?.tiers;
+      expect(tiers?.standard?.short).toMatchObject({
+        inputPerMillion: input,
+        outputPerMillion: output,
+        cachedInputPerMillion: cached,
+      });
+      expect(tiers?.standard?.long?.cacheWrite12hPerMillion).toBe(input * 5);
+      expect(tiers?.priority?.long?.outputPerMillion).toBe(output * 3);
+      if (model === "gpt-6.3-astra") {
+        expect(Object.keys(tiers ?? {}).sort()).toEqual(["batch", "priority", "standard"]);
+        expect(tiers?.batch?.short.inputPerMillion).toBe(4);
+        expect(tiers?.batch?.long?.outputPerMillion).toBe(30);
+        expect(tiers?.priority?.short.cacheWritePerMillion).toBe(20);
+      } else {
+        expect(Object.keys(tiers ?? {}).sort()).toEqual(["priority", "standard"]);
+        expect(tiers?.priority?.short.cacheWritePerMillion).toBeUndefined();
+      }
+    }
+  }
+});
+
 test("Healthcare configurations use their own Standard and Fast rates from the November 24 release", async () => {
   const sources = [
     await loadPricing({ source: "bundled" }),

@@ -1,4 +1,4 @@
-// Checked-in fallback for https://developers.openai.com/api/docs/pricing.md, refreshed 2026-12-11
+// Checked-in fallback for https://developers.openai.com/api/docs/pricing.md, refreshed 2026-12-12
 // Runtime loading parses the same TextTokenPricingTables components from the live Markdown first
 export const OPENAI_PRICING_MARKDOWN_CACHE = String.raw`
 # Pricing
@@ -35,12 +35,13 @@ Standard
 
 | Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| gpt-6.2-astra | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |
+| gpt-6.3-astra | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |
 | gpt-6.2-sol | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00 | $0.20 | $5.00 | $10.00 |
-| gpt-6-astra | $10.00 | $50.00 | $1.00 | $12.50 | $25.00 | $20.00 | $75.00 | $2.00 | $25.00 | $50.00 |
-| gpt-6.1-sol | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00 | $0.20 | $5.00 | $10.00 |
 | gpt-6.1-terra | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 | $2.00 | $7.50 | $0.10 | $2.50 | $5.00 |
 | gpt-6-luna | $0.10 | $0.50 | $0.01 | $0.125 | $0.25 | $0.20 | $0.75 | $0.02 | $0.25 | $0.50 |
+| gpt-6.2-astra | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |
+| gpt-6-astra | $10.00 | $50.00 | $1.00 | $12.50 | $25.00 | $20.00 | $75.00 | $2.00 | $25.00 | $50.00 |
+| gpt-6.1-sol | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00 | $0.20 | $5.00 | $10.00 |
 | gpt-6-sol | $2.00 | $10.00 | $0.20 | $2.50 | $5.00 | $4.00 | $15.00 | $0.40 | $5.00 | $10.00 |
 | gpt-5.6-sol | $5.00 | $30.00 | $0.50 | $6.25 | $12.50 | $10.00 | $45.00 | $1.00 | $12.50 | $25.00 |
 | gpt-5.6-terra | $2.00 | $12.00 | $0.20 | $2.50 | $5.00 | $4.00 | $18.00 | $0.40 | $5.00 | $10.00 |
@@ -62,6 +63,84 @@ Standard
 | gpt-4o | $2.50 | $10.00 | $1.25 |
 | gpt-4o-mini | $0.15 | $0.60 | $0.075 |
 
+      
+
+
+For GPT‑6.3 Astra, GPT‑6.2 Astra, GPT‑6.2 Sol, GPT‑6.1 Terra, and GPT‑6 Luna, model token rates for [eligible background requests](https://developers.openai.com/api/docs/guides/background.md#use-discounted-completion-windows) are 30% below Standard for the 2‑hour completion window and 40% below Standard for the 8‑hour completion window.
+
+      
+
+    
+
+    
+
+      
+Fast
+
+
+      
+### Fast pricing data
+
+| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gpt-6.3-astra | $16.00 | $80.00 | $0.80 | $20.00 | $40.00 | $32.00 | $120.00 | $1.60 | $40.00 | $80.00 |
+| gpt-6.2-sol | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 | $8.00 | $30.00 | $0.40 | $10.00 | $20.00 |
+| gpt-6.1-terra | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00 | $0.20 | $5.00 | $10.00 |
+| gpt-6-luna | $0.20 | $1.00 | $0.02 | $0.25 | $0.50 | $0.40 | $1.50 | $0.04 | $0.50 | $1.00 |
+| gpt-6.2-astra | $16.00 | $80.00 | $0.80 | $20.00 | $40.00 | $32.00 | $120.00 | $1.60 | $40.00 | $80.00 |
+| gpt-6-astra | $20.00 | $100.00 | $2.00 | $25.00 | $50.00 | $40.00 | $150.00 | $4.00 | $50.00 | $100.00 |
+| gpt-6.1-sol | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 | $8.00 | $30.00 | $0.40 | $10.00 | $20.00 |
+| gpt-6-sol | $4.00 | $20.00 | $0.40 | $5.00 | $10.00 | $8.00 | $30.00 | $0.80 | $10.00 | $20.00 |
+| gpt-5.6-sol | $10.00 | $60.00 | $1.00 | $12.50 | $25.00 | $20.00 | $90.00 | $2.00 | $25.00 | $50.00 |
+| gpt-5.6-terra | $4.00 | $24.00 | $0.40 | $5.00 | $10.00 | $8.00 | $36.00 | $0.80 | $10.00 | $20.00 |
+| gpt-5.6-luna | $0.40 | $2.40 | $0.04 | $0.50 | $1.00 | $0.80 | $3.60 | $0.08 | $1.00 | $2.00 |
+| gpt-5.5 (<272K context length) | $12.50 | $75.00 | $1.25 | - | - | - | - | - | - | - |
+| gpt-5.4 (<272K context length) | $5.00 | $30.00 | $0.50 | - | - | - | - | - | - | - |
+
+| Model | Input | Output | Cached input |
+| --- | --- | --- | --- |
+| gpt-5.4-mini | $1.50 | $9.00 | $0.15 |
+| gpt-5.2 | $3.50 | $28.00 | $0.35 |
+| gpt-5.1 | $2.50 | $20.00 | $0.25 |
+| gpt-4.1 | $3.50 | $14.00 | $0.875 |
+| gpt-4.1-mini | $0.70 | $2.80 | $0.175 |
+| gpt-4o | $4.25 | $17.00 | $2.125 |
+| gpt-4o-mini | $0.25 | $1.00 | $0.125 |
+
+      
+
+
+Priority processing was renamed Fast mode on July 30, 2026.
+
+      
+
+    
+
+    
+
+      
+Ultrafast
+
+      
+### Ultrafast pricing data
+
+| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gpt-6.2-astra | $24.00 | $120.00 | $1.20 | $30.00 | $60.00 | $48.00 | $180.00 | $2.40 | $60.00 | $120.00 |
+| gpt-6.2-sol | $6.00 | $30.00 | $0.30 | $7.50 | $15.00 | $12.00 | $45.00 | $0.60 | $15.00 | $30.00 |
+| gpt-6-astra | $60.00 | $300.00 | $6.00 | $75.00 | $150.00 | $120.00 | $450.00 | $12.00 | $150.00 | $300.00 |
+| gpt-6.1-sol | $12.00 | $60.00 | $0.60 | $15.00 | $30.00 | $24.00 | $90.00 | $1.20 | $30.00 | $60.00 |
+
+Short context: ≤272K input tokens. Long context: >272K input tokens.
+
+
+      
+
+
+Promotional Ultrafast pricing for GPT-6.2 Astra and Sol ends February 28, 2027 (Pacific time). Starting March 1, Ultrafast costs 6× the Standard rate for these models.
+
+      
+
     
 
     
@@ -69,18 +148,28 @@ Standard
       
 Batch
 
+      
+
+
+For GPT‑6.3 Astra, GPT‑6.2 Astra, and GPT‑6.2 Sol, these rates apply only to the Batch API. These models don’t support Flex processing.
+
+      
+
 
       
 ### Batch pricing data
 
+#### Batch
+
 | Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| gpt-6.2-astra | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 | $8.00 | $30.00 | $0.40 | $10.00 | $20.00 |
+| gpt-6.3-astra | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 | $8.00 | $30.00 | $0.40 | $10.00 | $20.00 |
 | gpt-6.2-sol | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 | $2.00 | $7.50 | $0.10 | $2.50 | $5.00 |
-| gpt-6-astra | $5.00 | $25.00 | $0.50 | $6.25 | $12.50 | $10.00 | $37.50 | $1.00 | $12.50 | $25.00 |
-| gpt-6.1-sol | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 | $2.00 | $7.50 | $0.10 | $2.50 | $5.00 |
 | gpt-6.1-terra | $0.50 | $2.50 | $0.025 | $0.625 | $1.25 | $1.00 | $3.75 | $0.05 | $1.25 | $2.50 |
 | gpt-6-luna | $0.05 | $0.25 | $0.005 | $0.0625 | $0.125 | $0.10 | $0.375 | $0.01 | $0.125 | $0.25 |
+| gpt-6.2-astra | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 | $8.00 | $30.00 | $0.40 | $10.00 | $20.00 |
+| gpt-6-astra | $5.00 | $25.00 | $0.50 | $6.25 | $12.50 | $10.00 | $37.50 | $1.00 | $12.50 | $25.00 |
+| gpt-6.1-sol | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 | $2.00 | $7.50 | $0.10 | $2.50 | $5.00 |
 | gpt-6-sol | $1.00 | $5.00 | $0.10 | $1.25 | $2.50 | $2.00 | $7.50 | $0.20 | $2.50 | $5.00 |
 | gpt-5.6-sol | $2.50 | $15.00 | $0.25 | $3.125 | $6.25 | $5.00 | $22.50 | $0.50 | $6.25 | $12.50 |
 | gpt-5.6-terra | $1.00 | $6.00 | $0.10 | $1.25 | $2.50 | $2.00 | $9.00 | $0.20 | $2.50 | $5.00 |
@@ -102,16 +191,7 @@ Batch
 | gpt-4o | $1.25 | $5.00 | - |
 | gpt-4o-mini | $0.075 | $0.30 | - |
 
-    
-
-    
-
-      
-Flex
-
-
-      
-### Flex pricing data
+#### Flex
 
 | Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -135,95 +215,11 @@ Flex
 | gpt-5.2 | $0.875 | $7.00 | $0.0875 |
 | gpt-5.1 | $0.625 | $5.00 | $0.0625 |
 
-      
-
-
-\* Flex remains available on the models listed here as we wind down the beta. We won’t be adding Flex to new models. We’ll publish the retirement date in the [Flex processing guide](https://developers.openai.com/api/docs/guides/flex-processing.md) once confirmed.
-
-      
-
-    
-
-    
-
-      
-Fast
-
-
-      
-### Fast pricing data
-
-| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| gpt-6.2-astra | $16.00 | $80.00 | $0.80 | $20.00 | $40.00 | $32.00 | $120.00 | $1.60 | $40.00 | $80.00 |
-| gpt-6.2-sol | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 | $8.00 | $30.00 | $0.40 | $10.00 | $20.00 |
-| gpt-6-astra | $20.00 | $100.00 | $2.00 | $25.00 | $50.00 | $40.00 | $150.00 | $4.00 | $50.00 | $100.00 |
-| gpt-6.1-sol | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 | $8.00 | $30.00 | $0.40 | $10.00 | $20.00 |
-| gpt-6.1-terra | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00 | $0.20 | $5.00 | $10.00 |
-| gpt-6-luna | $0.20 | $1.00 | $0.02 | $0.25 | $0.50 | $0.40 | $1.50 | $0.04 | $0.50 | $1.00 |
-| gpt-6-sol | $4.00 | $20.00 | $0.40 | $5.00 | $10.00 | $8.00 | $30.00 | $0.80 | $10.00 | $20.00 |
-| gpt-5.6-sol | $10.00 | $60.00 | $1.00 | $12.50 | $25.00 | $20.00 | $90.00 | $2.00 | $25.00 | $50.00 |
-| gpt-5.6-terra | $4.00 | $24.00 | $0.40 | $5.00 | $10.00 | $8.00 | $36.00 | $0.80 | $10.00 | $20.00 |
-| gpt-5.6-luna | $0.40 | $2.40 | $0.04 | $0.50 | $1.00 | $0.80 | $3.60 | $0.08 | $1.00 | $2.00 |
-| gpt-5.5 (<272K context length) | $12.50 | $75.00 | $1.25 | - | - | - | - | - | - | - |
-| gpt-5.4 (<272K context length) | $5.00 | $30.00 | $0.50 | - | - | - | - | - | - | - |
-
-| Model | Input | Output | Cached input |
-| --- | --- | --- | --- |
-| gpt-5.4-mini | $1.50 | $9.00 | $0.15 |
-| gpt-5.2 | $3.50 | $28.00 | $0.35 |
-| gpt-5.1 | $2.50 | $20.00 | $0.25 |
-| gpt-4.1 | $3.50 | $14.00 | $0.875 |
-| gpt-4.1-mini | $0.70 | $2.80 | $0.175 |
-| gpt-4o | $4.25 | $17.00 | $2.125 |
-| gpt-4o-mini | $0.25 | $1.00 | $0.125 |
-
-    
-
-    
-
-      
-Ultrafast
-
-      
-### Ultrafast pricing data
-
-| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| gpt-6-astra | $60.00 | $300.00 | $6.00 | $75.00 | $150.00 | $120.00 | $450.00 | $12.00 | $150.00 | $300.00 |
-| gpt-6.1-sol | $12.00 | $60.00 | $0.60 | $15.00 | $30.00 | $24.00 | $90.00 | $1.20 | $30.00 | $60.00 |
-
-Short context: ≤272K input tokens. Long context: >272K input tokens.
-
-
-For GPT-6.2 Astra and GPT-6.2 Sol, Ultrafast costs 3 times the Standard rate through February 28, 2027, and 6 times the Standard rate starting March 1, 2027 (Pacific time).
-
-      
-### Ultrafast promotion pricing data
-
-| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| gpt-6.2-astra | $24.00 | $120.00 | $1.20 | $30.00 | $60.00 | $48.00 | $180.00 | $2.40 | $60.00 | $120.00 |
-| gpt-6.2-sol | $6.00 | $30.00 | $0.30 | $7.50 | $15.00 | $12.00 | $45.00 | $0.60 | $15.00 | $30.00 |
-
-
-      
-### Ultrafast list pricing data
-
-| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| gpt-6.2-astra | $48.00 | $240.00 | $2.40 | $60.00 | $120.00 | $96.00 | $360.00 | $4.80 | $120.00 | $240.00 |
-| gpt-6.2-sol | $12.00 | $60.00 | $0.60 | $15.00 | $30.00 | $24.00 | $90.00 | $1.20 | $30.00 | $60.00 |
-
 
   
 
 
-For GPT‑6.2 Astra, GPT‑6.2 Sol, GPT‑6.1 Terra, and GPT‑6 Luna, model token rates for [eligible background requests](https://developers.openai.com/api/docs/guides/background.md#use-discounted-completion-windows) are 30% below Standard for the 2‑hour completion window and 40% below Standard for the 8‑hour completion window.
-
-Regional processing (data residency) endpoints are charged a 10% uplift for models released on or after March 5, 2026. FedRAMP endpoints are also charged a 10% uplift. Priority processing was renamed Fast mode on July 30, 2026.
-
-Requests processed with Private Inference incur a 40% uplift on the model’s standard token rates. For access, contact your OpenAI account team.
+Regional processing (data residency) adds 10% for models released on or after March 5, 2026. FedRAMP adds 10%. For GPT‑6.3 Astra, the total premium is 10% when both apply. [Private Inference](https://openai.com/business/private-intelligence/) (alpha) adds 40% to standard token rates and uses confidential computing to help protect prompts and responses during processing.
 
   
 
@@ -314,6 +310,8 @@ Cached input rates for GPT Image 2 and GPT-Image-2.5 only apply to images genera
 
 For image generation cost estimates, use the [calculator in the image generation guide](https://developers.openai.com/api/docs/guides/image-generation.md#calculating-costs).
 
+OpenAI bills image generation API usage separately from your ChatGPT subscription. Check [whether you can claim API credits](https://developers.openai.com/api/docs/guides/chatgpt-api-credits.md#eligibility).
+
 
 
 
@@ -353,7 +351,7 @@ GPT-Live bills voice sessions per second.
 
   
 
-Realtime & Audio
+GPT-Realtime
 
 
 
@@ -381,6 +379,30 @@ Realtime & Audio
 | gpt-realtime | Audio | $32.00 | $64.00 | $0.40 |
 | gpt-realtime | Text | $4.00 | $16.00 | $0.40 |
 | gpt-realtime | Image | $5.00 | - | $0.50 |
+
+
+
+  <a id="other-audio-models"></a>
+  
+
+Speech and transcription
+
+
+
+
+
+### Grouped Pricing Table data
+
+| Model | Details | Input | Output | Estimated cost |
+| --- | --- | --- | --- | --- |
+| gpt-realtime-translate | Live translation | - | - | $0.034 / minute |
+| gpt-live-transcribe | Live transcription | - | - | $0.017 / minute |
+| gpt-realtime-whisper | Live transcription | - | - | $0.017 / minute |
+| gpt-transcribe | Transcription | - | - | $0.0045 / minute |
+| gpt-4o-transcribe | Transcription | $2.50 | $10.00 | $0.006 / minute |
+| gpt-4o-mini-transcribe | Transcription | $1.25 | $5.00 | $0.003 / minute |
+| gpt-4o-transcribe-diarize | Transcription + diarization | $2.50 | $10.00 | $0.006 / minute |
+| Whisper | Transcription | - | - | $0.006 / minute |
 | gpt-audio-1.5 | Audio | $32.00 | $64.00 | - |
 | gpt-audio-1.5 | Text | $2.50 | $10.00 | - |
 | gpt-audio-mini | Audio | $10.00 | $20.00 | - |
@@ -396,7 +418,10 @@ Realtime & Audio
 
   
 
-Transcription
+
+  
+
+Audio understanding
 
 
 
@@ -404,16 +429,16 @@ Transcription
 
 ### Grouped Pricing Table data
 
-| Model | Use case | Input | Output | Estimated cost |
-| --- | --- | --- | --- | --- |
-| gpt-realtime-translate | Live translation | - | - | $0.034 / minute |
-| gpt-live-transcribe | Live transcription | - | - | $0.017 / minute |
-| gpt-realtime-whisper | Live transcription | - | - | $0.017 / minute |
-| gpt-transcribe | Transcription | - | - | $0.0045 / minute |
-| gpt-4o-transcribe | Transcription | $2.50 | $10.00 | $0.006 / minute |
-| gpt-4o-mini-transcribe | Transcription | $1.25 | $5.00 | $0.003 / minute |
-| gpt-4o-transcribe-diarize | Transcription + diarization | $2.50 | $10.00 | $0.006 / minute |
-| Whisper | Transcription | - | - | $0.006 / minute |
+| Model | Modality | Input | Cached input |
+| --- | --- | --- | --- |
+| gpt-6.3-astra | Audio | $8.00 | $0.40 |
+
+
+
+
+[Audio understanding](https://developers.openai.com/api/docs/guides/audio-understanding.md) uses about 600 tokens of context per minute. OpenAI bills 20 input tokens per second, or 1,200 per minute. This count already includes the 2× audio multiplier. Prices are per 1M tokens at the [Standard rate for short context](#text-tokens).
+
+
 
 
 
@@ -460,7 +485,9 @@ Standard
 | Legal model configurations | gpt-6.2-astra-law (long context) | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |
 | Legal model configurations | gpt-6-astra-law (short context) | $10.00 | $50.00 | $1.00 | - | - |
 | Legal model configurations | gpt-6-astra-law (long context) | $20.00 | $75.00 | $2.00 | - | - |
-| <a id="healthcare-model-configurations"></a>Healthcare model configurations | gpt-6.2-astra-healthcare (short context) | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 |
+| <a id="healthcare-model-configurations"></a>Healthcare model configurations | gpt-6.3-astra-healthcare (short context) | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 |
+| Healthcare model configurations | gpt-6.3-astra-healthcare (long context) | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |
+| Healthcare model configurations | gpt-6.2-astra-healthcare (short context) | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 |
 | Healthcare model configurations | gpt-6.2-astra-healthcare (long context) | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |
 | Healthcare model configurations | gpt-6.2-sol-healthcare (short context) | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 |
 | Healthcare model configurations | gpt-6.2-sol-healthcare (long context) | $4.00 | $15.00 | $0.20 | $5.00 | $10.00 |
@@ -468,6 +495,10 @@ Standard
 | Healthcare model configurations | gpt-6-astra-healthcare (long context) | $20.00 | $75.00 | $2.00 | - | - |
 | Healthcare model configurations | gpt-6.1-sol-healthcare (short context) | $2.00 | $10.00 | $0.10 | - | - |
 | Healthcare model configurations | gpt-6.1-sol-healthcare (long context) | $4.00 | $15.00 | $0.20 | - | - |
+| Healthcare model configurations | gpt-6.1-terra-healthcare (short context) | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 |
+| Healthcare model configurations | gpt-6.1-terra-healthcare (long context) | $2.00 | $7.50 | $0.10 | $2.50 | $5.00 |
+| Healthcare model configurations | gpt-6-luna-healthcare (short context) | $0.10 | $0.50 | $0.01 | $0.125 | $0.25 |
+| Healthcare model configurations | gpt-6-luna-healthcare (long context) | $0.20 | $0.75 | $0.02 | $0.25 | $0.50 |
 | ChatGPT | chat-latest | $5.00 | $30.00 | $0.50 | - | - |
 | Codex | gpt-5.3-codex | $1.75 | $14.00 | $0.175 | - | - |
 | Search | gpt-5-search-api | $1.25 | $10.00 | $0.125 | - | - |
@@ -476,7 +507,7 @@ Standard
 | Embedding | text-embedding-ada-002 | $0.10 | - | - | - | - |
 | Moderation | omni-moderation-latest | Free | - | - | - | - |
 
-GPT-6 Astra for Law, GPT-6.2 Astra for Law, GPT-6 Rosalind, GPT-6.2 Astra Healthcare, GPT-6.2 Sol Healthcare, GPT-6 Astra Healthcare, and GPT-6.1 Sol Healthcare promotional pricing is available at least through December 31, 2026. Regional processing (data residency) endpoints are charged a 10% uplift for models released on or after March 5, 2026. For standalone FedRAMP endpoints, GPT-6 Rosalind rates are 10% above the corresponding global rates.
+For GPT-6 Astra for Law, GPT-6.2 Astra for Law, GPT-6 Rosalind, and the Healthcare model configurations listed here, promotional pricing is available at least through December 31, 2026. Regional processing (data residency) endpoints are charged a 10% uplift for models released on or after March 5, 2026. For standalone FedRAMP endpoints, GPT-6 Rosalind rates are 10% above the corresponding global rates.
 
     
 
@@ -491,6 +522,8 @@ Fast
 
 | Category | Model | Input | Output | Cached input |
 | --- | --- | --- | --- | --- |
+| Healthcare model configurations | gpt-6.3-astra-healthcare (short context) | $16.00 | $80.00 | $0.80 |
+| Healthcare model configurations | gpt-6.3-astra-healthcare (long context) | $32.00 | $120.00 | $1.60 |
 | Healthcare model configurations | gpt-6.2-astra-healthcare (short context) | $16.00 | $80.00 | $0.80 |
 | Healthcare model configurations | gpt-6.2-astra-healthcare (long context) | $32.00 | $120.00 | $1.60 |
 | Healthcare model configurations | gpt-6.2-sol-healthcare (short context) | $4.00 | $20.00 | $0.20 |
@@ -499,6 +532,10 @@ Fast
 | Healthcare model configurations | gpt-6-astra-healthcare (long context) | $40.00 | $150.00 | $4.00 |
 | Healthcare model configurations | gpt-6.1-sol-healthcare (short context) | $4.00 | $20.00 | $0.20 |
 | Healthcare model configurations | gpt-6.1-sol-healthcare (long context) | $8.00 | $30.00 | $0.40 |
+| Healthcare model configurations | gpt-6.1-terra-healthcare (short context) | $2.00 | $10.00 | $0.10 |
+| Healthcare model configurations | gpt-6.1-terra-healthcare (long context) | $4.00 | $15.00 | $0.20 |
+| Healthcare model configurations | gpt-6-luna-healthcare (short context) | $0.20 | $1.00 | $0.02 |
+| Healthcare model configurations | gpt-6-luna-healthcare (long context) | $0.40 | $1.50 | $0.04 |
 | Codex | gpt-5.3-codex | $3.50 | $28.00 | $0.35 |
 
 Regional processing (data residency) endpoints are charged a 10% uplift for models released on or after March 5, 2026.
@@ -524,6 +561,7 @@ Tools
 | Web search | Web search preview (reasoning models) | $10.00 / 1k calls + Search content tokens billed at model rates. |
 | Web search | Web search preview (other models) | $25.00 / 1k calls + Search content tokens are free. |
 | Containers | Hosted Shell and Code Interpreter | 1 GB $0.03, 4 GB $0.12, 16 GB $0.48, 64 GB $1.92 per 20-minute session per container |
+| Video understanding | Frames and audio | Model input rates No additional fee per call |
 | File search | Storage | $0.10 / GB per day 1 GB free |
 | File search | Tool call | $2.50 / 1k calls |
 | Agent Kit | ChatKit file and image upload storage | $0.10 / GB-day 1 GB free |
@@ -537,6 +575,8 @@ Agent Kit’s free storage allowance applies per account per month.
 
 Web search content tokens are tokens retrieved from the search index and fed to the model alongside your prompt to generate an answer.
 For \`gpt-4o-mini\` and \`gpt-4.1-mini\` with the non-preview web search tool, search content tokens are billed as a fixed block of 8,000 input tokens per call.
+
+For [video understanding](https://developers.openai.com/api/docs/guides/tools-video-understanding.md), you pay for the frames and [audio](#audio-understanding) the model processes. To [estimate the cost](https://developers.openai.com/api/docs/guides/tools-video-understanding.md#estimate-cost), use the number and resolution of the frames and the duration of the audio. Count repeated reads of the same segment.
 
 File search tool call pricing applies to the Responses API only.
 Container pricing includes [Hosted Shell](https://developers.openai.com/api/docs/guides/tools-shell.md#hosted-shell-quickstart) and [Code Interpreter](https://developers.openai.com/api/docs/guides/tools-code-interpreter.md).
@@ -552,7 +592,7 @@ Cloud platforms
 
 
   
-OpenAI models on Amazon Bedrock and Microsoft Azure are billed through those services.
+OpenAI models on Amazon Bedrock, Google Cloud Vertex AI, and Microsoft Azure are billed through those services.
 
 
 
@@ -560,6 +600,7 @@ OpenAI models on Amazon Bedrock and Microsoft Azure are billed through those ser
 
 
 - [Amazon Bedrock pricing](https://aws.amazon.com/bedrock/pricing/)
+- [Google Vertex pricing](https://cloud.google.com/model-garden/partner-models/pricing#openais-models)
 - [Microsoft Azure pricing](https://azure.microsoft.com/en-us/pricing/details/azure-openai/)
 
 

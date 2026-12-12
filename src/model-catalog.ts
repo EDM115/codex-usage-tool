@@ -73,6 +73,10 @@ function model(
 }
 
 export const BUNDLED_MODEL_DEFINITIONS: ModelDefinition[] = [
+  model("gpt-6.3-astra", "2026-12-11", SOURCES.changelog),
+  model("gpt-6.3-astra-healthcare", "2026-12-11", SOURCES.changelog),
+  model("gpt-6.1-terra-healthcare", "2026-12-11", SOURCES.changelog),
+  model("gpt-6-luna-healthcare", "2026-12-11", SOURCES.changelog),
   model("gpt-6.2-sol", "2026-11-17", SOURCES.codex62Models, true),
   model("gpt-6.2-sol-healthcare", "2026-11-24", SOURCES.changelog),
   model("gpt-6.2-astra", "2026-11-17", SOURCES.changelog),

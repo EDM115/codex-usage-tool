@@ -41,6 +41,10 @@ type ProgressColorPair = { dark: string; light: string };
 
 const MODEL_PROGRESS_COLORS: Record<string, ProgressColorPair> = {
   "chat-latest": { dark: "#67d8ef", light: "#087c94" },
+  "gpt-6.3-astra": { dark: "#ff9178", light: "#ab402a" },
+  "gpt-6.3-astra-healthcare": { dark: "#ffbd91", light: "#974915" },
+  "gpt-6.1-terra-healthcare": { dark: "#9ce9bd", light: "#247453" },
+  "gpt-6-luna-healthcare": { dark: "#d3baff", light: "#7542a1" },
   "gpt-6.2-astra": { dark: "#f991e4", light: "#93327f" },
   "gpt-6.2-astra-healthcare": { dark: "#ffa9c5", light: "#a53259" },
   "gpt-6.2-sol": { dark: "#73e5ff", light: "#046e91" },

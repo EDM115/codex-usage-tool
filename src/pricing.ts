@@ -32,7 +32,7 @@ export type PricingLoadResult = {
 
 const OPENAI_PRICING_URL = "https://developers.openai.com/api/docs/pricing.md";
 const MODELS_DEV_URL = "https://models.dev/api.json";
-const BUNDLED_PRICING_DATE = "2026-12-11";
+const BUNDLED_PRICING_DATE = "2026-12-12";
 const HISTORICAL_PRICING_SOURCE = "historical OpenAI pricing cache";
 // https://developers.openai.com/api/docs/pricing, published Pacific calendar date
 const ULTRAFAST_LIST_START = "2027-03-01";
@@ -993,6 +993,19 @@ function pricingTableFromOpenAiMarkdown(
         long:
           parsedRow.longTiers[tier] ??
           (tier === "standard" && parsedRow.longContext ? longContextRates(rates) : undefined),
+      };
+    }
+
+    // The combined Ultrafast table shows only the 3× promotion, with the March 1 switch to 6× in a footnote
+    const ultrafast = tiers.ultrafast;
+    if (
+      ultrafastPricing === "list" &&
+      (key === "gpt-6.2-astra" || key === "gpt-6.2-sol") &&
+      ultrafast && ultrafast.short.inputPerMillion === standard.inputPerMillion * 3
+    ) {
+      tiers.ultrafast = {
+        short: scaleRates(ultrafast.short, 2),
+        long: ultrafast.long ? scaleRates(ultrafast.long, 2) : undefined,
       };
     }
 
