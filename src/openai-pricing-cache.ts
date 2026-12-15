@@ -1,4 +1,4 @@
-// Checked-in fallback for https://developers.openai.com/api/docs/pricing.md, refreshed 2026-12-12
+// Checked-in fallback for https://developers.openai.com/api/docs/pricing.md, refreshed 2026-12-15
 // Runtime loading parses the same TextTokenPricingTables components from the live Markdown first
 export const OPENAI_PRICING_MARKDOWN_CACHE = String.raw`
 # Pricing
@@ -11,6 +11,8 @@ export const OPENAI_PRICING_MARKDOWN_CACHE = String.raw`
 
   
 
+
+<a id="text-tokens"></a>
     
 
 Flagship models
@@ -63,6 +65,8 @@ Standard
 | gpt-4o | $2.50 | $10.00 | $1.25 |
 | gpt-4o-mini | $0.15 | $0.60 | $0.075 |
 
+
+<a id="background-completion-windows"></a>
       
 
 
@@ -228,6 +232,8 @@ Regional processing (data residency) adds 10% for models released on or after Ma
 
 
 
+
+<a id="image-tokens"></a>
   
 
 Multimodal models
@@ -242,6 +248,8 @@ Prices per 1M tokens unless noted.
 
   
 
+
+<a id="image-generation"></a>
     
 
 Images
@@ -316,6 +324,8 @@ OpenAI bills image generation API usage separately from your ChatGPT subscriptio
 
 
 
+
+<a id="audio"></a>
   
 
 Audio
@@ -325,6 +335,8 @@ Audio
 
 
 
+
+<a id="live-session-duration"></a>
   
 
 GPT-Live
@@ -343,12 +355,14 @@ GPT-Live
 
 
 
-GPT-Live bills voice sessions per second.
+GPT-Live bills voice sessions per second. To [estimate the total cost](https://developers.openai.com/api/docs/guides/voice-latency-cost.md?api=live#estimate-conversation-costs), add any backend model and tool charges separately.
 
 
 
 
 
+
+<a id="audio-tokens"></a>
   
 
 GPT-Realtime
@@ -383,6 +397,8 @@ GPT-Realtime
 
 
   <a id="other-audio-models"></a>
+
+<a id="transcription-and-speech"></a>
   
 
 Speech and transcription
@@ -393,16 +409,22 @@ Speech and transcription
 
 ### Grouped Pricing Table data
 
-| Model | Details | Input | Output | Estimated cost |
+| Model | Use case | Audio input | Text input | Text output | Estimated cost |
+| --- | --- | --- | --- | --- | --- |
+| gpt-realtime-translate | Live translation | - | - | - | $0.034 / minute |
+| gpt-live-transcribe | Live transcription | - | - | - | $0.017 / minute |
+| gpt-realtime-whisper | Live transcription | - | - | - | $0.017 / minute |
+| gpt-transcribe | Transcription | - | - | - | $0.0045 / minute |
+| gpt-4o-transcribe | Transcription | $6.00 | $2.50 | $10.00 | $0.006 / minute |
+| gpt-4o-mini-transcribe | Transcription | $3.00 | $1.25 | $5.00 | $0.003 / minute |
+| gpt-4o-transcribe-diarize | Transcription + diarization | $6.00 | $2.50 | $10.00 | $0.006 / minute |
+| Whisper | Transcription | - | - | - | $0.006 / minute |
+
+
+### Grouped Pricing Table data
+
+| Model | Modality | Input | Output | Estimated cost |
 | --- | --- | --- | --- | --- |
-| gpt-realtime-translate | Live translation | - | - | $0.034 / minute |
-| gpt-live-transcribe | Live transcription | - | - | $0.017 / minute |
-| gpt-realtime-whisper | Live transcription | - | - | $0.017 / minute |
-| gpt-transcribe | Transcription | - | - | $0.0045 / minute |
-| gpt-4o-transcribe | Transcription | $2.50 | $10.00 | $0.006 / minute |
-| gpt-4o-mini-transcribe | Transcription | $1.25 | $5.00 | $0.003 / minute |
-| gpt-4o-transcribe-diarize | Transcription + diarization | $2.50 | $10.00 | $0.006 / minute |
-| Whisper | Transcription | - | - | $0.006 / minute |
 | gpt-audio-1.5 | Audio | $32.00 | $64.00 | - |
 | gpt-audio-1.5 | Text | $2.50 | $10.00 | - |
 | gpt-audio-mini | Audio | $10.00 | $20.00 | - |
@@ -416,9 +438,13 @@ Speech and transcription
 
 
 
+
+<a id="audio-perception"></a>
   
 
 
+
+<a id="audio-understanding"></a>
   
 
 Audio understanding
@@ -444,6 +470,8 @@ Audio understanding
 
   
 
+
+<a id="specialized-models"></a>
     
 
 Specialized models
@@ -545,6 +573,8 @@ Regional processing (data residency) endpoints are charged a 10% uplift for mode
 
 
 
+
+<a id="built-in-tools"></a>
   
 
 Tools
@@ -586,6 +616,8 @@ Eligible container sessions will be billed by the minute, with a 5-minute minimu
 
 
 
+
+<a id="cloud-platforms"></a>
   
 
 Cloud platforms
@@ -609,6 +641,8 @@ OpenAI models on Amazon Bedrock, Google Cloud Vertex AI, and Microsoft Azure are
 
   
 
+
+<a id="fine-tuning"></a>
     
 
 Fine-tuning

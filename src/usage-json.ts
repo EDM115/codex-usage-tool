@@ -20,6 +20,7 @@ import { basename, resolve } from "node:path";
 import { buildDataset } from "./aggregate";
 import { mergeProfileAccounts, type ProfileLoadResult } from "./profile-api";
 import { filterWhamAnalyticsRange, mergeWhamAnalyticsSnapshots } from "./analytics-api";
+import { isPlanLimitBalanceHistory } from "./analytics-extended";
 import { primaryModelAt, resolveModelAt } from "./model-catalog";
 import {
   isCreditBalanceObservation,
@@ -1729,6 +1730,8 @@ function isAnalytics(value: unknown): boolean {
       isDailyBreakdown(value.dailyTokenUsageBreakdown)) &&
     (value.workspaceUsageCounts === undefined || isWorkspaceCounts(value.workspaceUsageCounts)) &&
     (value.planLimitHistory === undefined || isPlanLimitHistory(value.planLimitHistory)) &&
+    (value.planLimitBalanceHistory === undefined ||
+      (Array.isArray(value.planLimitBalanceHistory) && value.planLimitBalanceHistory.every(isPlanLimitBalanceHistory))) &&
     (value.creditBalances === undefined ||
       (Array.isArray(value.creditBalances) &&
         value.creditBalances.every(isCreditBalanceObservation))) &&

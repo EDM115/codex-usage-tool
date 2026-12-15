@@ -16,6 +16,8 @@ import type {
   TokenEvent,
   UsageDataset,
   WhamAnalytics,
+  WhamPlanLimitBalanceHistory,
+  WhamPlanLimitHistory,
 } from "../src/types";
 import { loadUsageDatasets } from "../src/usage-json";
 import { buildDemoAudit, buildDemoPlatform, buildDemoWallets, demoHash } from "./demo-evidence";
@@ -24,6 +26,12 @@ const FIRST_USAGE_DATE = "2026-01-01";
 const LAST_USAGE_DATE = "2026-12-01";
 const GENERATED_AT = `${LAST_USAGE_DATE}T22:00:00.000Z`;
 const WHAM_AS_OF = `${LAST_USAGE_DATE}T21:15:00.000Z`;
+const RATE_LIMIT = {
+  primaryUsedPercent: 42,
+  secondaryUsedPercent: 37,
+  primaryResetAt: Date.parse("2026-12-01T23:00:00Z") / 1_000,
+  secondaryResetAt: Date.parse("2026-12-07T00:00:00Z") / 1_000,
+};
 const TIMEZONE = "Europe/Paris";
 const DEMO_PATH = resolve("demo.json");
 const DEMO_REPORT_DIR = resolve("output/demo");
@@ -603,6 +611,7 @@ function buildAnalytics(
     textTotalTokens += backendTokens;
   }
 
+  const planLimitHistory = buildDemoPlanHistory();
   return {
     fetched: true,
     endpoints: {
@@ -611,18 +620,15 @@ function buildAnalytics(
       workspace: "/wham/analytics/workspace-usage-counts",
       tasks: "/wham/tasks",
       planLimitHistory: "/wham/usage/plan_limit_history?days=7",
+      planLimitBalanceHistory5h: "/wham/usage/plan_limit_balance_history?window_minutes=300",
+      planLimitBalanceHistoryWeekly: "/wham/usage/plan_limit_balance_history?window_minutes=10080",
       dailyPluginUsageMetrics: "/wham/analytics/daily-plugin-usage-metrics",
       dailySkillUsageMetrics: "/wham/analytics/daily-skill-usage-metrics",
       threadUsageQuery: "/wham/usage/thread_usage/query_v2",
     },
     usage: {
       planType: "plus",
-      rateLimit: {
-        primaryUsedPercent: 42,
-        secondaryUsedPercent: 37,
-        primaryResetAt: Date.parse("2026-12-01T23:00:00Z") / 1_000,
-        secondaryResetAt: Date.parse("2026-12-07T00:00:00Z") / 1_000,
-      },
+      rateLimit: { ...RATE_LIMIT },
       credits: {
         hasCredits: true,
         unlimited: false,
@@ -637,7 +643,8 @@ function buildAnalytics(
       dataFreshnessTs: WHAM_AS_OF,
       data: dailyTokenUsageBreakdown,
     },
-    planLimitHistory: buildDemoPlanHistory(),
+    planLimitHistory,
+    planLimitBalanceHistory: buildDemoPlanBalances(planLimitHistory),
     pluginUsage: buildDemoToolActivity(dates, "plugin"),
     skillUsage: buildDemoToolActivity(dates, "skill"),
     topChats: buildDemoTopChats(threads),
@@ -743,8 +750,8 @@ function buildAnalytics(
   };
 }
 
-function buildDemoPlanHistory(): NonNullable<WhamAnalytics["planLimitHistory"]> {
-  const periods: NonNullable<WhamAnalytics["planLimitHistory"]>["periods"] = [];
+function buildDemoPlanHistory(): WhamPlanLimitHistory {
+  const periods: WhamPlanLimitHistory["periods"] = [];
   for (const [index, start] of [
     "2026-11-16T00:00:00Z",
     "2026-11-23T00:00:00Z",
@@ -784,6 +791,28 @@ function buildDemoPlanHistory(): NonNullable<WhamAnalytics["planLimitHistory"]> 
     boundaryToleranceSeconds: 60,
     periods,
   };
+}
+
+function buildDemoPlanBalances(history: WhamPlanLimitHistory): WhamPlanLimitBalanceHistory[] {
+  const shares = [0, 0.12, 0.46, 0.51, 0.83, 1];
+  return ([300, 10080] as const).map((windowMinutes) => {
+    const currentUsed = 100 * (windowMinutes === 300 ? RATE_LIMIT.primaryUsedPercent : RATE_LIMIT.secondaryUsedPercent);
+    const points = history.periods.filter((period) => period.windowMinutes === windowMinutes).flatMap((period) => {
+      const start = Date.parse(period.startsAt);
+      const end = Math.min(Date.parse(period.endsAt) - 5 * 60_000, Date.parse(WHAM_AS_OF));
+      const used = period.accountingComplete ? period.usedBasisPoints : currentUsed;
+      if (used === null) return [];
+      // Include a midweek allowance increase without changing the scheduled reset
+      const progress = period.id === "demo-week-2" ? [0, 0.34, 0.68, 0.06, 0.65, 1] : shares;
+      return progress.map((share, index) => ({
+        observedAt: new Date(start + ((end - start) * index) / (progress.length - 1)).toISOString(),
+        estimatedResetAt: period.endsAt,
+        planType: period.planType,
+        remainingBasisPoints: 10_000 - Math.round(share * used),
+      }));
+    });
+    return { windowMinutes, capturedAt: GENERATED_AT, dataAsOf: WHAM_AS_OF, currentRemainingBasisPoints: 10_000 - currentUsed, points };
+  });
 }
 
 function demoLimitBreakdowns(

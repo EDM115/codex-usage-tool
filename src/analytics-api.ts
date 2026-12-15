@@ -2,6 +2,7 @@ import type { CodexAuthMaterial } from "./auth";
 import type {
   WhamAnalytics,
   WhamDailyBreakdownBucket,
+  WhamPlanLimitBalanceHistory,
   WhamUsageResponse,
   WhamWorkspaceUsageBucket,
   LocalThreadSummary,
@@ -19,15 +20,38 @@ import { readFileSync } from "node:fs";
 
 import { numberFrom } from "./util";
 import { paymentAccountScope } from "./payments";
+import { readPlanBalanceCache, writePlanBalanceCache } from "./plan-balance-cache";
 import {
+  currentRemainingBasisPoints,
+  mergePlanLimitBalanceHistory,
+  normalizePlanLimitBalanceHistory,
   normalizePlanLimitHistory,
   normalizeToolActivity,
   normalizeTopChats,
   recentThreadQueries,
 } from "./analytics-extended";
 
+type AnalyticsRequest = {
+  key: string;
+  url: string;
+  init?: { method: "POST"; body: string };
+  windowMinutes?: 300 | 10080;
+};
+
+type AnalyticsResponse = Awaited<ReturnType<typeof fetchJson>>;
+
+// ChatGPT Desktop 26.1209.41427 sends these together for plan history, omitting any one returned 404
+const PLAN_BALANCE_HEADERS = {
+  "x-openai-web-frontend": "codex_webview",
+  "x-openai-codex-window-type": "electron",
+  "x-openai-codex-desktop-version": "26.1209.41427",
+  "x-openai-codex-desktop-build-flavor": "prod",
+};
+
 export async function loadWhamAnalytics(options: {
   analyticsJson?: string;
+  cacheDir?: string;
+  now?: number;
   noApi: boolean;
   baseUrl: string;
   auth: CodexAuthMaterial | null;
@@ -52,6 +76,7 @@ export async function loadWhamAnalytics(options: {
       "limits-model",
       "limits-surface",
       "limits-turn",
+      "plan-balance",
       "skills",
     ],
   );
@@ -76,7 +101,7 @@ export async function loadWhamAnalytics(options: {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${options.auth.accessToken}`,
     Accept: "application/json",
-    "User-Agent": "codex-usage-tool/4.1",
+    "User-Agent": "codex-usage-tool/4.2",
     Referer: "https://chatgpt.com/codex/cloud/settings/analytics",
   };
 
@@ -87,12 +112,21 @@ export async function loadWhamAnalytics(options: {
   try {
     const threadSelection = recentThreadQueries(options.threads ?? []);
     const wantsLimits = [...sections].some((section) => section.startsWith("limits-"));
-    const requests: Array<{ key: string; url: string; init?: { method: "POST"; body: string } }> = [
+    const requests: AnalyticsRequest[] = [
       { key: "usage", url: endpoints.usage },
       { key: "tasksCurrent", url: endpoints.tasksCurrent },
       { key: "tasksArchived", url: endpoints.tasksArchived },
     ];
     if (wantsLimits) requests.push({ key: "planHistory", url: endpoints.planLimitHistory });
+    const balanceRequests = [];
+    if (sections.has("plan-balance")) {
+      for (const [key, windowMinutes] of [["planLimitBalanceHistory5h", 300], ["planLimitBalanceHistoryWeekly", 10080]] as const) {
+        const url = endpoints[key];
+        const cache = readPlanBalanceCache(options.cacheDir, accountId, url, windowMinutes, options.now ?? Date.now());
+        balanceRequests.push({ key, windowMinutes, cache });
+        if (!cache?.fresh) requests.push({ key, url, windowMinutes });
+      }
+    }
     if (sections.has("credits"))
       requests.push({ key: "creditUsageEvents", url: endpoints.creditUsageEvents });
     if (sections.has("chats") && threadSelection.queries.length > 0)
@@ -112,14 +146,14 @@ export async function loadWhamAnalytics(options: {
       if (sections.has("tool-skills"))
         requests.push({ key: "skillUsage", url: urls.dailySkillUsageMetrics });
     }
-    const results = await fetchAnalyticsRequests(
+    const { results, completed } = await fetchAnalyticsRequests(
       requests,
       headers,
       options.progress,
       options.onRequestProgress,
     );
-    options.onRequestsComplete?.(requests.length);
-    const first = (key: string) => results.find((result) => result.key === key)?.response.value;
+    options.onRequestsComplete?.(completed);
+    const first = (key: string) => results.find((result) => result.key === key && result.response.ok)?.response.value;
     const combined = (key: string) => {
       const values = results
         .filter(
@@ -141,12 +175,11 @@ export async function loadWhamAnalytics(options: {
         ),
       ),
     ];
+    const usage = first("usage");
     const analytics = normalizeWhamAnalytics(
       {
-        usage: first("usage"),
-        creditUsageEvents: results.find(
-          ({ key, response }) => key === "creditUsageEvents" && response.ok,
-        )?.response.value,
+        usage,
+        creditUsageEvents: first("creditUsageEvents"),
         tasks: { current: first("tasksCurrent"), archived: first("tasksArchived") },
         dailyTokenUsageBreakdown: combined("dailyBreakdown"),
         workspaceUsageCounts: combined("workspaceCounts"),
@@ -158,6 +191,24 @@ export async function loadWhamAnalytics(options: {
       endpoints,
       true,
     );
+    const capturedAt = new Date(options.now ?? Date.now()).toISOString();
+    const balances = balanceRequests.flatMap(({ key, windowMinutes, cache }) => {
+      const pages: WhamPlanLimitBalanceHistory[] | undefined = first(key);
+      const cached = cache?.history;
+      const current = currentRemainingBasisPoints(usage, windowMinutes);
+      if (!pages?.length) {
+        if (!cached) return [];
+        // A fresh history can accompany a new live reading without extending the disk TTL
+        if (cache?.fresh && usage)
+          return [{ ...cached, capturedAt, currentRemainingBasisPoints: current }];
+        return [cached];
+      }
+      const incoming = pages.map((page) => ({ ...page, capturedAt, currentRemainingBasisPoints: current }));
+      const history = mergePlanLimitBalanceHistory(cached ? [...incoming, cached] : incoming)![0];
+      if (cache) writePlanBalanceCache(cache, history);
+      return [history];
+    });
+    if (balances.length) analytics.planLimitBalanceHistory = balances;
 
     if (errors.length) {
       analytics.error =
@@ -192,6 +243,8 @@ function endpointMap(baseUrl: string, from: string, to: string): Record<string, 
     dailyTokenUsageBreakdown: `${base}/wham/usage/daily-token-usage-breakdown?${query}`,
     dailyWorkspaceUsageCounts: `${base}/wham/analytics/daily-workspace-usage-counts?${query}&workspace_user=true`,
     planLimitHistory: `${base}/wham/usage/plan_limit_history?days=30`,
+    planLimitBalanceHistory5h: `${base}/wham/usage/plan_limit_balance_history?window_minutes=300`,
+    planLimitBalanceHistoryWeekly: `${base}/wham/usage/plan_limit_balance_history?window_minutes=10080`,
     dailyPluginUsageMetrics: `${base}/wham/analytics/daily-plugin-usage-metrics?${query}&workspace_user=true&top_plugin_limit=500`,
     dailySkillUsageMetrics: `${base}/wham/analytics/daily-skill-usage-metrics?${query}&workspace_user=true&top_skill_limit=500`,
     threadUsageQuery: `${base}/wham/usage/thread_usage/query_v2`,
@@ -224,40 +277,76 @@ export function analyticsDateChunks(from: string, to: string): Array<{ from: str
 }
 
 async function fetchAnalyticsRequests(
-  requests: Array<{ key: string; url: string; init?: { method: "POST"; body: string } }>,
+  requests: AnalyticsRequest[],
   headers: Record<string, string>,
   progress?: ProgressSink,
   onRequestProgress?: ApiProgressUpdate,
-): Promise<Array<{ key: string; response: Awaited<ReturnType<typeof fetchJson>> }>> {
-  const results: Array<{ key: string; response: Awaited<ReturnType<typeof fetchJson>> }> =
-    new Array(requests.length);
+) {
+  const results: Array<{ key: string; response: AnalyticsResponse }> = new Array(requests.length);
   let next = 0;
   let completed = 0;
+  let total = requests.length;
   const active = new Map<number, string>();
-  const update = () => onRequestProgress?.(completed, requests.length, [...active.values()]);
+  const update = () => onRequestProgress?.(completed, total, [...active.values()]);
   update();
-  progress?.statusProgress(`Fetching WHAM API [0/${requests.length}]`, 0, requests.length);
+  progress?.statusProgress(`Fetching WHAM API [0/${total}]`, 0, total);
   await Promise.all(
     Array.from({ length: Math.min(4, requests.length) }, async () => {
       while (next < requests.length) {
         const index = next++;
         const request = requests[index];
-        active.set(index, request.key);
-        update();
-        const response = await fetchJson(request.url, headers, request.init);
+        const requestHeaders = request.windowMinutes ? { ...headers, ...PLAN_BALANCE_HEADERS } : headers;
+        let attempts = 0;
+        const fetchPage = async (url: string) => {
+          if (++attempts > 1) total++;
+          const label = attempts === 1 ? request.key : `${request.key} request ${attempts}`;
+          active.set(index, label);
+          update();
+          const response = await fetchJson(url, requestHeaders, request.init);
+          completed++;
+          active.delete(index);
+          update();
+          progress?.statusProgress(`Fetching WHAM API [${completed}/${total}] : ${label}`, completed, total);
+          return response;
+        };
+        const response = request.windowMinutes
+          ? await fetchPlanLimitBalanceHistory(request.url, request.windowMinutes, fetchPage)
+          : await fetchPage(request.url);
         results[index] = { key: request.key, response };
-        completed += 1;
-        active.delete(index);
-        update();
-        progress?.statusProgress(
-          `Fetching WHAM API [${completed}/${requests.length}] : ${request.key}`,
-          completed,
-          requests.length,
-        );
       }
     }),
   );
-  return results;
+  return { results, completed };
+}
+
+async function fetchPlanLimitBalanceHistory(url: string, windowMinutes: 300 | 10080, fetchPage: (url: string) => Promise<AnalyticsResponse>): Promise<AnalyticsResponse> {
+  const pages: WhamPlanLimitBalanceHistory[] = [];
+  const seen = new Set<string>();
+  const path = new URL(url).pathname;
+  let next = url;
+  let retried = false;
+  while (true) {
+    const response = await fetchPage(next);
+    if (!response.ok) {
+      if (response.status === 404) return { ok: true, value: [] };
+      if (response.status !== 409 || retried) return response;
+      // The cursor belongs to a stale snapshot, restart the entire window once
+      retried = true;
+      pages.length = 0;
+      seen.clear();
+      next = url;
+      continue;
+    }
+    const page = normalizePlanLimitBalanceHistory(response.value, windowMinutes);
+    if (!page) return { ok: false, error: `${path} returned invalid balance history for ${windowMinutes} minutes` };
+    pages.push(page);
+    const cursor = response.value.next_cursor ?? response.value.nextCursor;
+    if (cursor == null || cursor === "") return { ok: true, value: pages };
+    if (typeof cursor !== "string" || seen.has(cursor))
+      return { ok: false, error: `${path} returned an invalid or repeated cursor for ${windowMinutes} minutes` };
+    seen.add(cursor);
+    next = `${url}&cursor=${encodeURIComponent(cursor)}`;
+  }
 }
 
 function normalizeBaseUrl(baseUrl: string): string {
@@ -283,18 +372,19 @@ async function fetchJson(
   | { ok: false; error: string; status?: number; value?: any }
 > {
   let response: Response;
+  let text: string;
   try {
     response = await fetch(url, {
       headers: init ? { ...headers, "Content-Type": "application/json" } : headers,
       ...init,
     });
+    text = await response.text();
   } catch (error) {
     return {
       ok: false,
       error: `${new URL(url).pathname} failed : ${error instanceof Error ? error.message : String(error)}`,
     };
   }
-  const text = await response.text();
   let value: any;
 
   try {
@@ -326,7 +416,8 @@ function normalizeWhamAnalytics(
         normalizeWhamAnalytics(account, account.endpoints ?? endpoints, account.fetched ?? fetched),
       ),
     )!;
-  const usage = normalizeUsage(raw?.usage ?? raw?.whamUsage ?? raw?.usageResponse);
+  const rawUsage = raw?.usage ?? raw?.whamUsage ?? raw?.usageResponse;
+  const usage = normalizeUsage(rawUsage);
   const creditBalances = Array.isArray(raw?.creditBalances)
     ? mergeCreditObservations(raw.creditBalances.filter(isCreditBalanceObservation))
     : undefined;
@@ -338,6 +429,15 @@ function normalizeWhamAnalytics(
   );
   const planLimitHistory = normalizePlanLimitHistory(
     raw?.planLimitHistory ?? raw?.plan_limit_history,
+  );
+  const rawBalances = raw?.planLimitBalanceHistory ?? raw?.plan_limit_balance_history;
+  const planLimitBalanceHistory = mergePlanLimitBalanceHistory(
+    (Array.isArray(rawBalances) ? rawBalances : [rawBalances]).flatMap((rawHistory) => {
+      const history = normalizePlanLimitBalanceHistory(rawHistory);
+      if (!history) return [];
+      history.currentRemainingBasisPoints ??= currentRemainingBasisPoints(rawUsage, history.windowMinutes);
+      return [history];
+    }),
   );
   const pluginUsage = normalizeToolActivity(
     raw?.pluginUsage ?? raw?.dailyPluginUsageMetrics,
@@ -385,6 +485,7 @@ function normalizeWhamAnalytics(
     creditUsageEvents,
     dailyTokenUsageBreakdown,
     planLimitHistory,
+    planLimitBalanceHistory,
     pluginUsage,
     skillUsage,
     topChats: raw?.topChats,
@@ -434,6 +535,9 @@ export function mergeWhamAccounts(snapshots: WhamAnalytics[]): WhamAnalytics | u
     const creditFingerprints = new Set(
       scoped.flatMap((snapshot) => snapshot.creditUsageEvents?.map((row) => row.fingerprint) ?? []),
     );
+    const balanceObservations = new Set(scoped.flatMap((snapshot) =>
+      snapshot.planLimitBalanceHistory?.flatMap((history) => history.points.map((point) => `${history.windowMinutes}:${Date.parse(point.observedAt)}`)) ?? [],
+    ));
     const fallback = unscoped
       .map((snapshot) => {
         const filtered = normalizeWhamAnalytics(
@@ -461,6 +565,10 @@ export function mergeWhamAccounts(snapshots: WhamAnalytics[]): WhamAnalytics | u
             creditUsageEvents: snapshot.creditUsageEvents?.filter(
               (row) => !creditFingerprints.has(row.fingerprint),
             ),
+            planLimitBalanceHistory: snapshot.planLimitBalanceHistory?.map((history) => ({
+              ...history,
+              points: history.points.filter((point) => !balanceObservations.has(`${history.windowMinutes}:${Date.parse(point.observedAt)}`)),
+            })).filter((history) => history.points.length),
             topChats: snapshot.topChats && {
               ...snapshot.topChats,
               chats: snapshot.topChats.chats.filter((chat) => !chats.has(chat.threadId)),
@@ -486,6 +594,7 @@ export function mergeWhamAccounts(snapshots: WhamAnalytics[]): WhamAnalytics | u
             snapshot.skillUsage,
           ].some((metric) => metric?.data.length) ||
           snapshot.topChats?.chats.length ||
+          snapshot.planLimitBalanceHistory?.length ||
           snapshot.creditUsageEvents?.length,
       );
     if (fallback.length) groups.set(undefined, fallback);
@@ -718,6 +827,7 @@ function mergeWhamAccountSnapshots(snapshots: WhamAnalytics[]): WhamAnalytics | 
     bySurface: workspace.length || daily.length ? computed.bySurface : primary.bySurface,
     bySource: workspace.length ? computed.bySource : primary.bySource,
     usage: newest((snapshot) => snapshot.usage),
+    planLimitBalanceHistory: mergePlanLimitBalanceHistory(snapshots.flatMap((snapshot) => snapshot.planLimitBalanceHistory ?? [])),
     creditBalances: primary.accountId
       ? mergeCreditObservations(snapshots.flatMap((snapshot) => snapshot.creditBalances ?? []))
       : unscopedCredits?.creditBalances,
@@ -789,6 +899,8 @@ export function filterWhamAnalyticsRange(
     accountId: snapshot.accountId,
     accountLabel: snapshot.accountLabel,
     usage: snapshot.usage,
+    // Keep neighboring observations for range-edge balances and reset confirmation
+    planLimitBalanceHistory: snapshot.planLimitBalanceHistory,
     creditBalances: snapshot.creditBalances,
     creditUsageEvents: snapshot.creditUsageEvents,
     tasks: snapshot.tasks,

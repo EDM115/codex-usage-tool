@@ -9,7 +9,9 @@ import type {
 
 import { readFileSync } from "node:fs";
 
+import { themeColorScheme } from "./theme";
 import { paymentDateTotals } from "./payments";
+import { planBalanceRuntimeSource, planBalanceSources } from "./plan-balance";
 import { buildCombinedPlatformUsage } from "./platform-combined";
 import { platformSnapshots, platformSourceArtifactName } from "./platform-data";
 import {
@@ -39,87 +41,118 @@ const CODEX_ICON_DATA_URI = `data:image/webp;base64,${readFileSync(
 
 type ProgressColorPair = { dark: string; light: string };
 
+// Launch artwork guides the hue, with separate shades for shared releases and light backgrounds
 const MODEL_PROGRESS_COLORS: Record<string, ProgressColorPair> = {
-  "chat-latest": { dark: "#67d8ef", light: "#087c94" },
-  "gpt-6.3-astra": { dark: "#ff9178", light: "#ab402a" },
-  "gpt-6.3-astra-healthcare": { dark: "#ffbd91", light: "#974915" },
-  "gpt-6.1-terra-healthcare": { dark: "#9ce9bd", light: "#247453" },
-  "gpt-6-luna-healthcare": { dark: "#d3baff", light: "#7542a1" },
-  "gpt-6.2-astra": { dark: "#f991e4", light: "#93327f" },
-  "gpt-6.2-astra-healthcare": { dark: "#ffa9c5", light: "#a53259" },
-  "gpt-6.2-sol": { dark: "#73e5ff", light: "#046e91" },
-  "gpt-6.2-sol-healthcare": { dark: "#90d1ff", light: "#235d9a" },
-  "gpt-6.2-astra-law": { dark: "#c9aeff", light: "#6332a7" },
-  "gpt-6-astra": { dark: "#ff7ac6", light: "#a11a68" },
-  "gpt-6-astra-healthcare": { dark: "#e9a0e0", light: "#8c317e" },
-  "gpt-6-astra-law": { dark: "#e6b1ff", light: "#84419f" },
-  "gpt-6.1-sol": { dark: "#57e0cf", light: "#087b6c" },
-  "gpt-6.1-sol-healthcare": { dark: "#82d9b0", light: "#1c7651" },
-  "gpt-6.1-terra": { dark: "#69dfa0", light: "#187b48" },
-  "gpt-6-rosalind": { dark: "#54dec1", light: "#0c7a64" },
-  "gpt-6-cyber": { dark: "#fa8382", light: "#a12f38" },
-  "gpt-5.5-cyber-preview": { dark: "#f8a5a0", light: "#a74642" },
-  "gpt-6-sol": { dark: "#6bd9e8", light: "#087587" },
-  "gpt-6-luna": { dark: "#b69aff", light: "#6742ad" },
-  "gpt-image-2.5-sunburst": { dark: "#ffd166", light: "#946000" },
-  "gpt-image-2.5-flare": { dark: "#ff956b", light: "#ad421c" },
-  "gpt-image-2.6-sunburst": { dark: "#ffe08a", light: "#896100" },
-  "gpt-image-2.6-flare": { dark: "#ffad85", light: "#a7461e" },
-  "gpt-rosalind-research": { dark: "#79d7b5", light: "#16734f" },
-  "gpt-rosalind-discovery": { dark: "#a4d77c", light: "#487323" },
-  "gpt-live-1": { dark: "#80caff", light: "#246a9e" },
-  "gpt-live-1.1": { dark: "#73d5e1", light: "#18727e" },
-  "gpt-5.6-sol": { dark: "#f6c453", light: "#9a5b00" },
-  "gpt-5.6-terra": { dark: "#50d890", light: "#087a46" },
-  "gpt-5.6-luna": { dark: "#afa8ff", light: "#5c45b8" },
-  "gpt-5.5": { dark: "#8b9cff", light: "#4655b8" },
-  "gpt-5.5-pro": { dark: "#c49aff", light: "#7446b8" },
-  "gpt-5.4": { dark: "#ff82b2", light: "#b21f67" },
-  "gpt-5.4-mini": { dark: "#d5e45c", light: "#687a00" },
-  "gpt-5.4-nano": { dark: "#67d8ef", light: "#087c94" },
-  "gpt-5.4-pro": { dark: "#ff9f6e", light: "#a94718" },
-  "gpt-5.3-chat-latest": { dark: "#7fb2ff", light: "#2d63b5" },
-  "gpt-5.3-codex": { dark: "#67d8ef", light: "#087c94" },
-  "gpt-5.3-codex-spark": { dark: "#f6c453", light: "#9a5b00" },
-  "gpt-5.2": { dark: "#63d7c7", light: "#087a6d" },
-  "gpt-5.2-chat-latest": { dark: "#75b8ff", light: "#2366a8" },
-  "gpt-5.2-codex": { dark: "#55b7f3", light: "#0067a5" },
-  "gpt-5.2-pro": { dark: "#c49aff", light: "#7446b8" },
-  "gpt-5.1": { dark: "#a997ff", light: "#5d48b0" },
-  "gpt-5.1-chat-latest": { dark: "#7fb2ff", light: "#2d63b5" },
-  "gpt-5.1-codex": { dark: "#67d8ef", light: "#087c94" },
-  "gpt-5.1-codex-max": { dark: "#ff9f6e", light: "#a94718" },
-  "gpt-5.1-codex-mini": { dark: "#50d890", light: "#087a46" },
-  "gpt-5": { dark: "#6ea8fe", light: "#2457b2" },
-  "gpt-5-chat-latest": { dark: "#63d7c7", light: "#087a6d" },
-  "gpt-5-codex": { dark: "#55b7f3", light: "#0067a5" },
-  "gpt-5-mini": { dark: "#50d890", light: "#087a46" },
-  "gpt-5-nano": { dark: "#d5e45c", light: "#687a00" },
-  "gpt-5-pro": { dark: "#f6c453", light: "#9a5b00" },
-  "gpt-4.1": { dark: "#b28dff", light: "#6f3eaa" },
-  "gpt-4.1-mini": { dark: "#ff82b2", light: "#b21f67" },
-  "gpt-4.1-nano": { dark: "#67d8ef", light: "#087c94" },
-  "gpt-4o": { dark: "#50d890", light: "#087a46" },
-  "gpt-4o-2024-05-13": { dark: "#63d7c7", light: "#087a6d" },
-  "gpt-4o-2024-08-06": { dark: "#55b7f3", light: "#0067a5" },
-  "gpt-4o-2024-11-20": { dark: "#8b9cff", light: "#4655b8" },
-  "gpt-4o-mini": { dark: "#d5e45c", light: "#687a00" },
-  o1: { dark: "#c49aff", light: "#7446b8" },
-  "o1-pro": { dark: "#f6c453", light: "#9a5b00" },
-  o3: { dark: "#ff9f6e", light: "#a94718" },
-  "o3-mini": { dark: "#d5e45c", light: "#687a00" },
-  "o3-pro": { dark: "#ff82b2", light: "#b21f67" },
-  "o3-deep-research": { dark: "#67d8ef", light: "#087c94" },
-  "o4-mini": { dark: "#50d890", light: "#087a46" },
-  "o4-mini-deep-research": { dark: "#8b9cff", light: "#4655b8" },
-  "gpt-3.5-turbo": { dark: "#63d7c7", light: "#087a6d" },
-  "gpt-4": { dark: "#a997ff", light: "#5d48b0" },
-  "gpt-4-turbo": { dark: "#ff9f6e", light: "#a94718" },
-  "gpt-image-2": { dark: "#c49aff", light: "#7446b8" },
-  "chatgpt-image-latest": { dark: "#e6b1ff", light: "#80499a" },
-  "text-embedding-3-large": { dark: "#67d8ef", light: "#087c94" },
-  "text-embedding-3-small": { dark: "#50d890", light: "#087a46" },
-  "text-embedding-ada-002": { dark: "#d5e45c", light: "#687a00" },
+  "gpt-6.3-astra": { dark: "#75c5ff", light: "#1767a6" },
+  "gpt-6.3-astra-healthcare": { dark: "#93e1f7", light: "#147790" },
+  "gpt-6.2-astra": { dark: "#9ab4d6", light: "#45648d" },
+  "gpt-6.2-astra-healthcare": { dark: "#83d6cf", light: "#1b756e" },
+  "gpt-6.2-astra-law": { dark: "#2dcab7", light: "#026e9f" },
+  "gpt-6.2-sol": { dark: "#dca16f", light: "#94532b" },
+  "gpt-6.2-sol-healthcare": { dark: "#f1c6a0", light: "#865b39" },
+  "gpt-6.1-sol": { dark: "#f9b64c", light: "#99600a" },
+  "gpt-6.1-sol-healthcare": { dark: "#fef4b2", light: "#80651d" },
+  "gpt-6.1-terra": { dark: "#83a5dc", light: "#366ca3" },
+  "gpt-6.1-terra-healthcare": { dark: "#92d5db", light: "#276e7b" },
+  "gpt-6-astra": { dark: "#eacfb5", light: "#866143" },
+  "gpt-6-astra-healthcare": { dark: "#a6e3d4", light: "#28725c" },
+  "gpt-6-astra-law": { dark: "#a9e15f", light: "#557622" },
+  "gpt-6-sol": { dark: "#fecf66", light: "#906500" },
+  "gpt-6-luna": { dark: "#b7d4ef", light: "#486d93" },
+  "gpt-6-luna-healthcare": { dark: "#bbf0df", light: "#337061" },
+  "gpt-6-rosalind": { dark: "#72c8a4", light: "#105232" },
+  "gpt-6-cyber": { dark: "#e5aa75", light: "#8d5a37" },
+  "gpt-5.6-sol": { dark: "#f09469", light: "#a54123" },
+  "gpt-5.6-terra": { dark: "#679de1", light: "#316db0" },
+  "gpt-5.6-luna": { dark: "#b0d2fa", light: "#526997" },
+  "gpt-5.6-cyber": { dark: "#ff9665", light: "#a34220" },
+  "gpt-5.5-cyber": { dark: "#fd8f61", light: "#b04315" },
+  "gpt-5.5-cyber-preview": { dark: "#f1aea3", light: "#a74642" },
+  "gpt-5.4-cyber": { dark: "#ffc77a", light: "#9a5b00" },
+  "gpt-daybreak-blue-latest": { dark: "#55b7f3", light: "#0067a5" },
+  "gpt-daybreak-red-latest": { dark: "#ff6868", light: "#b4242f" },
+  "gpt-rosalind-research": { dark: "#40d4ce", light: "#087974" },
+  "gpt-rosalind-discovery": { dark: "#9fd380", light: "#487323" },
+  "gpt-live-1": { dark: "#13cc8d", light: "#017466" },
+  "gpt-live-1.1": { dark: "#929eff", light: "#4a55c4" },
+  "gpt-5.5": { dark: "#eaa6e4", light: "#983783" },
+  "gpt-5.5-pro": { dark: "#aecdfc", light: "#4266ae" },
+  "gpt-5.4": { dark: "#fc9f5e", light: "#ad4815" },
+  "gpt-5.4-mini": { dark: "#f79e98", light: "#a64442" },
+  "gpt-5.4-nano": { dark: "#f67899", light: "#a22a56" },
+  "gpt-5.4-pro": { dark: "#b8c7ff", light: "#505cb5" },
+  "gpt-5.3-chat-latest": { dark: "#f7c367", light: "#945d12" },
+  "gpt-5.3-codex": { dark: "#8490ff", light: "#3347e5" },
+  "gpt-5.3-codex-spark": { dark: "#ab94ff", light: "#5937d6" },
+  "gpt-5.2": { dark: "#f97563", light: "#b23c30" },
+  "gpt-5.2-chat-latest": { dark: "#f99965", light: "#a94b20" },
+  "gpt-5.2-codex": { dark: "#48c9ff", light: "#126ea2" },
+  "gpt-5.2-pro": { dark: "#dfa9d4", light: "#8f427e" },
+  "gpt-5.1": { dark: "#f39cde", light: "#9c387f" },
+  "gpt-5.1-chat-latest": { dark: "#fbd29d", light: "#915b1f" },
+  "gpt-5.1-codex": { dark: "#bdd7ff", light: "#4669a0" },
+  "gpt-5.1-codex-max": { dark: "#fcd95f", light: "#876500" },
+  "gpt-5.1-codex-mini": { dark: "#ead4ff", light: "#7446a7" },
+  "gpt-5": { dark: "#fa929e", light: "#b33855" },
+  "gpt-5-chat-latest": { dark: "#fa7697", light: "#aa2a55" },
+  "gpt-5-codex": { dark: "#4dccff", light: "#006d9c" },
+  "gpt-5-mini": { dark: "#fba373", light: "#a7471d" },
+  "gpt-5-nano": { dark: "#f8c27f", light: "#8c5c18" },
+  "gpt-5-pro": { dark: "#d8c5fa", light: "#71559e" },
+  "gpt-5-search-api": { dark: "#f399e1", light: "#913d87" },
+  "gpt-4.1": { dark: "#42b8f5", light: "#0173d5" },
+  "gpt-4.1-mini": { dark: "#63e1da", light: "#087a73" },
+  "gpt-4.1-nano": { dark: "#9af6a8", light: "#287835" },
+  "gpt-4o": { dark: "#659cff", light: "#0f68c9" },
+  "gpt-4o-2024-05-13": { dark: "#afcbdc", light: "#386b8d" },
+  "gpt-4o-2024-08-06": { dark: "#f1bbc3", light: "#9f465b" },
+  "gpt-4o-2024-11-20": { dark: "#a9a2d8", light: "#62559a" },
+  "gpt-4o-mini": { dark: "#5fdde3", light: "#007884" },
+  "gpt-4": { dark: "#5ee8d3", light: "#007866" },
+  "gpt-4-0314": { dark: "#98f7d3", light: "#247453" },
+  "gpt-4-0613": { dark: "#5fdaa4", light: "#11754c" },
+  "gpt-4-32k": { dark: "#8def9f", light: "#357835" },
+  "gpt-4-turbo": { dark: "#f9dcae", light: "#855e23" },
+  "gpt-4-turbo-2024-04-09": { dark: "#afb6c6", light: "#505d7d" },
+  "gpt-4-0125-preview": { dark: "#d999e2", light: "#893d96" },
+  "gpt-4-1106-preview": { dark: "#eed2d0", light: "#905153" },
+  "gpt-4-1106-vision-preview": { dark: "#9ca7b1", light: "#52636f" },
+  "gpt-3.5-turbo": { dark: "#6eda6a", light: "#2d762c" },
+  "gpt-3.5-turbo-0125": { dark: "#dc71d6", light: "#93328e" },
+  "gpt-3.5-turbo-1106": { dark: "#bfc0cd", light: "#5c6076" },
+  "gpt-3.5-turbo-0613": { dark: "#74f46f", light: "#34732b" },
+  "gpt-3.5-0301": { dark: "#82dc83", light: "#387536" },
+  "gpt-3.5-turbo-instruct": { dark: "#96dc83", light: "#447633" },
+  "gpt-3.5-turbo-16k-0613": { dark: "#b5e68e", light: "#51742a" },
+  "davinci-002": { dark: "#61de5d", light: "#106a0d" },
+  "babbage-002": { dark: "#a5eda3", light: "#277729" },
+  "o1": { dark: "#f2d320", light: "#846700" },
+  "o1-mini": { dark: "#d3de98", light: "#687428" },
+  "o1-pro": { dark: "#f6b952", light: "#955900" },
+  "o3": { dark: "#fcd617", light: "#896500" },
+  "o3-mini": { dark: "#f9d361", light: "#885e11" },
+  "o3-pro": { dark: "#e7d69e", light: "#786120" },
+  "o3-deep-research": { dark: "#6aaefd", light: "#1867a6" },
+  "o4-mini": { dark: "#b5d4f0", light: "#476892" },
+  "o4-mini-deep-research": { dark: "#ef97f2", light: "#95369b" },
+  "gpt-image-1": { dark: "#77cbef", light: "#166f97" },
+  "gpt-image-1-mini": { dark: "#a6d8e9", light: "#326c80" },
+  "gpt-image-1.5": { dark: "#d4bac8", light: "#865373" },
+  "chatgpt-image-latest": { dark: "#b0caf3", light: "#4866a2" },
+  "gpt-image-2": { dark: "#d8ad63", light: "#8d4f24" },
+  "gpt-image-2.5-sunburst": { dark: "#fd8ab3", light: "#ad315e" },
+  "gpt-image-2.5-flare": { dark: "#688fff", light: "#0349d9" },
+  "gpt-image-2.6-sunburst": { dark: "#fdacca", light: "#9c426c" },
+  "gpt-image-2.6-flare": { dark: "#90afff", light: "#3856bd" },
+  "text-embedding-3-large": { dark: "#f09309", light: "#9b5500" },
+  "text-embedding-3-small": { dark: "#f06da3", light: "#ae235d" },
+  "text-embedding-ada-002": { dark: "#bec1c4", light: "#595a5a" },
+  "chat-latest": { dark: "#ffb893", light: "#96482b" },
+  "codex-auto-review": { dark: "#93baed", light: "#406099" },
+  "guardian": { dark: "#c5dbff", light: "#486184" },
+  "gpt-5.6": { dark: "#e37b53", light: "#a34228" },
+  "daybreak-blue-latest": { dark: "#55b7f3", light: "#0067a5" },
+  "daybreak-red-latest": { dark: "#ff6868", light: "#b4242f" },
 };
 
 export type ReportModelRow = WhamAnalytics["byModel"][number] & {
@@ -208,7 +241,10 @@ export function renderReportHtml(
   const limitsEnabled = ["limits-feature", "limits-model", "limits-surface", "limits-turn"].some(
     (section) => enabled(section as ReportSection),
   );
+  const balances = enabled("plan-balance") ? planBalanceSources(dataset.analytics) : [];
+  const balanceWindows = [300, 10080].filter((minutes) => balances.some(({ history }) => history.windowMinutes === minutes));
   const planViews = [
+    ["plan-balance", "balance", "Recent plan usage"],
     ["limits-feature", "feature", "Allowance by feature"],
     ["limits-model", "model", "Allowance by model"],
     ["limits-surface", "surface", "Allowance by surface"],
@@ -224,6 +260,8 @@ export function renderReportHtml(
   ] as const;
   const enabledTools = toolViews.filter(([section]) => enabled(section));
   const enabledPlan = planViews.filter(([section]) => enabled(section));
+  if (!balanceWindows.length && enabledPlan[0]?.[0] === "plan-balance" && enabledPlan.length > 1)
+    enabledPlan.push(enabledPlan.shift()!);
   const auditSections = LOCAL_AUDIT_REPORT_SECTIONS.filter(([section]) => enabled(section));
   const sectionsJson = JSON.stringify(sections).replaceAll("</", "<\\/");
   const embedded: any = {
@@ -393,6 +431,7 @@ export function renderReportHtml(
     )
       analytics.workspaceUsageCounts = undefined;
     if (!limitsEnabled) analytics.planLimitHistory = undefined;
+    if (!enabled("plan-balance")) analytics.planLimitBalanceHistory = undefined;
     if (!enabled("tool-plugins")) analytics.pluginUsage = undefined;
     if (!enabled("tool-skills")) analytics.skillUsage = undefined;
     return analytics;
@@ -414,11 +453,17 @@ export function renderReportHtml(
   const platformDates = platformSources
     .flatMap((source) => source.coverage.flatMap(({ from, to }) => [from, to]))
     .sort();
+  const balanceDates = [...new Set(balances.flatMap(({ history }) => [
+    ...history.points.map((point) => point.observedAt.slice(0, 10)),
+    history.capturedAt?.slice(0, 10),
+    history.dataAsOf?.slice(0, 10),
+  ]).filter((date): date is string => !!date))].sort();
   const reportDates = [
     ...(combined?.daily.map(({ date }) => date) ?? codexDates),
     ...platformDates,
+    ...balanceDates.filter((date) => (!dataset.dateRange.from || date >= dataset.dateRange.from) && (!dataset.dateRange.to || date <= dataset.dateRange.to)),
   ];
-  const observedDates = [...new Set(observationDates(embedded).concat([...observedAuditDates]))];
+  const observedDates = [...new Set(observationDates(embedded).concat([...observedAuditDates], balanceDates))];
   const reportRange = rangeForPreset(
     reportDates.length ? reportDates : observedDates,
     "30d",
@@ -426,15 +471,7 @@ export function renderReportHtml(
   );
   const reportFrom = reportRange.from;
   const reportTo = reportRange.to;
-  const pricingModels = dataset.pricing.models ?? Object.keys(MODEL_PROGRESS_COLORS);
-  const fallbackColors = Object.values(MODEL_PROGRESS_COLORS);
-  const activeModelProgressColors = Object.fromEntries(
-    pricingModels.map((model, index) => [
-      model,
-      MODEL_PROGRESS_COLORS[model] ?? fallbackColors[index % fallbackColors.length],
-    ]),
-  );
-  const modelProgressColorsJson = JSON.stringify(activeModelProgressColors).replaceAll(
+  const modelProgressColorsJson = JSON.stringify(MODEL_PROGRESS_COLORS).replaceAll(
     "</",
     "<\\/",
   );
@@ -681,6 +718,14 @@ export function renderReportHtml(
     .analytics-legend-item i { height: 32px; border-radius: 2px; }
     .analytics-legend-item span { color: var(--muted); overflow-wrap: anywhere; }
     .analytics-limit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+    .plan-actions { flex-wrap: wrap; }
+    #planBalances svg[tabindex] { min-width: 0; }
+    #planBalances .observation-card { position: relative; }
+    #planBalances .download-menu { position: absolute; right: 0; top: 0; }
+    #planBalances .download-panel { left: auto; right: 0; }
+    #planBalances .hit[data-bar-index] { cursor: pointer; }
+    #planBalances svg:has(.hit[data-keyboard-active]) .balance-bar:not(:has([data-keyboard-active])),
+    #planBalances svg:not(:has(.hit[data-keyboard-active])):has(.hit[data-bar-index]:hover) .balance-bar:not(:hover) { opacity: .5; }
     .analytics-limit-grid > div { min-width: 0; }
     .analytics-period, .analytics-chat { border: 1px solid var(--line); border-radius: 5px; margin-top: 6px; }
     .analytics-period summary, .analytics-chat summary { display: flex; justify-content: space-between; gap: 12px; border: 0; background: var(--panel2); }
@@ -742,7 +787,7 @@ export function renderReportHtml(
         <label class="select-control"><select id="chartStyle" aria-label="Chart style"><option value="auto">Auto chart</option><option value="bar">Bar</option><option value="area">Line/area</option></select>${controlChevron()}</label>
         <label class="select-control"><select id="rangePreset" aria-label="Report date range"><option value="7d">7d</option><option value="30d" selected>30d</option><option value="90d">90d</option><option value="all">All time</option><option value="custom" hidden>Custom</option></select>${controlChevron()}</label>
         ${dateRangeControl(reportFrom, reportTo)}
-        ${dateEntryCoverage(codexDates, paymentEntryMonths, platformDates)}
+        ${dateEntryCoverage(codexDates, paymentEntryMonths, platformDates, balanceDates)}
         <div class="toolbar-meta"><label class="toggle-control"><input id="rawCounts" type="checkbox">Exact counts</label>${githubLink()}</div>
       </div>
     </header>
@@ -840,7 +885,7 @@ export function renderReportHtml(
 
     ${enabled("delegation") ? `<section class="section"><div class="section-head"><div class="section-title"><h2>Delegation</h2><p class="section-copy">Root chats and their descendants, grouped from local session records</p></div><div class="section-actions"><label class="select-control"><select id="delegationView" aria-label="Delegation view"><option value="tokens">Tokens by root chat</option><option value="fan-out">Direct children per root chat</option></select>${controlChevron()}</label></div></div><div id="audit-delegation"></div></section>` : ""}
 
-    ${enabledPlan.length ? `<section class="section"><div class="section-head"><div class="section-title"><h2>Plan usage history</h2><p id="planViewHint" class="section-copy"></p></div><div class="section-actions"><label class="select-control"><select id="limitDimension" aria-label="Plan usage view">${enabledPlan.map(([, key, label]) => `<option value="${key}">${label}</option>`).join("")}</select>${controlChevron()}</label></div></div>${limitsEnabled ? '<div id="accountLimits" class="analytics-limit-grid"><div id="fiveHourLimits"></div><div id="weeklyLimits"></div></div>' : ""}${enabled("context") ? '<div id="audit-context" hidden></div>' : ""}${enabled("headroom") ? '<div id="audit-headroom" hidden></div>' : ""}${enabled("credits") ? '<div id="creditObservations" hidden></div>' : ""}</section>` : ""}
+    ${enabledPlan.length ? `<section class="section"><div class="section-head"><div class="section-title"><h2>Plan usage history</h2><p id="planViewHint" class="section-copy"></p></div><div class="section-actions plan-actions"><label class="select-control"><select id="limitDimension" aria-label="Plan usage view">${enabledPlan.map(([, key, label]) => `<option value="${key}">${label}</option>`).join("")}</select>${controlChevron()}</label>${balanceWindows.length > 1 ? `<label class="select-control" id="planWindowControl"><select id="planWindow" aria-label="Plan limit window"><option value="300">5-hour</option><option value="10080">Weekly</option></select>${controlChevron()}</label>` : ""}</div></div>${enabled("plan-balance") ? '<div id="planBalances"></div>' : ""}${limitsEnabled ? '<div id="accountLimits" class="analytics-limit-grid"><div id="fiveHourLimits"></div><div id="weeklyLimits"></div></div>' : ""}${enabled("context") ? '<div id="audit-context" hidden></div>' : ""}${enabled("headroom") ? '<div id="audit-headroom" hidden></div>' : ""}${enabled("credits") ? '<div id="creditObservations" hidden></div>' : ""}</section>` : ""}
 
     ${enabled("chats") ? '<section class="section"><div class="section-head"><div class="section-title"><h2>Top chats</h2><p class="section-copy">Recent local chats ranked by account plan usage, chat titles may contain personal information</p></div></div><div id="topChats"></div></section>' : ""}
 
@@ -895,7 +940,7 @@ export function renderReportHtml(
     const paymentsByDate = JSON.parse(document.getElementById('payments-by-date').textContent);
     const paymentDates = Object.keys(paymentsByDate);
     const platformSources = [dataset.platform, ...(dataset.platformSources || [])];
-    const reportDates = dataset.daily.map(function (day) { return day.date; }).concat(platformSources.flatMap((source) => (source?.coverage || []).flatMap(({ from, to }) => [from, to])));
+    const reportDates = ${JSON.stringify([...new Set(reportDates)]).replaceAll("</", "<\\/")};
     const auditSections = ${JSON.stringify(auditSections.map(([, kind]) => kind))};
     const paymentEntryMonths = [...new Set(paymentDates.map(function (date) { return date.slice(0, 7); }))].sort();
     const observedDates = ${JSON.stringify(observedDates).replaceAll("</", "<\\/")};
@@ -925,6 +970,8 @@ export function renderReportHtml(
     const observationExports = new Map();
     const auditChartExports = new Map();
     const planView = document.getElementById('limitDimension');
+    const planWindow = document.getElementById('planWindow');
+    const compactPlan = window.matchMedia('(max-width: 660px)');
     const heatmapView = document.getElementById('heatmapView');
     const toolActivityView = document.getElementById('toolActivityView');
     const platformView = document.getElementById('platformView');
@@ -959,7 +1006,7 @@ export function renderReportHtml(
     let filteredThemes = dataset.availableThemes.slice();
     let activeThemeIndex = 0;
     const modelProgressColors = ${modelProgressColorsJson};
-    const reasoningEffortOrder = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+    const reasoningEffortOrder = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
     const fallbackProgressColors = [
       { dark: '#67d8ef', light: '#087c94' },
       { dark: '#8b9cff', light: '#4655b8' },
@@ -983,15 +1030,15 @@ export function renderReportHtml(
     }
 
     function cyberProgramColor(program) {
-      if (program === 'daybreak_blue') return progressColor({ dark: '#55b7f3', light: '#0067a5' });
-      if (program === 'daybreak_red') return progressColor({ dark: '#ff5555', light: '#b4242f' });
+      if (program === 'daybreak_blue') return modelColor('gpt-daybreak-blue-latest');
+      if (program === 'daybreak_red') return modelColor('gpt-daybreak-red-latest');
       return stableProgressColor('cyber:standard');
     }
 
     function modelColor(model) {
       const name = String(model || '').toLowerCase();
       if (modelProgressColors[name]) return progressColor(modelProgressColors[name]);
-      const undated = name.replace(/-\d{4}-\d{2}-\d{2}$/, '');
+      const undated = name.replace(/-[0-9]{4}-[0-9]{2}-[0-9]{2}$/, '');
       if (modelProgressColors[undated]) return progressColor(modelProgressColors[undated]);
       if (name.includes('codex')) return progressColor({ dark: '#67d8ef', light: '#087c94' });
       if (name.includes('gpt-image')) return progressColor({ dark: '#c49aff', light: '#7446b8' });
@@ -1019,9 +1066,11 @@ export function renderReportHtml(
 
     function reasoningColor(effort) {
       const normalized = String(effort || '').toLowerCase().replace(/[_-]+/g, ' ').trim();
+      if (normalized === 'ultra') return progressColor({ dark: '#b695f3', light: '#7040be' });
+      if (normalized === 'persistent') return progressColor({ dark: '#dacaf8', light: '#5f4d7e' });
       const canonical = normalized === 'extra high' ? 'xhigh' : normalized;
       const index = reasoningEffortOrder.indexOf(canonical);
-      const weights = [0.24, 0.36, 0.48, 0.60, 0.72, 0.86, 1];
+      const weights = [0.24, 0.36, 0.48, 0.60, 0.72, 0.86];
       return mixHex(theme.colors.bg, theme.colors.accent, weights[index < 0 ? 2 : index]);
     }
 
@@ -1289,15 +1338,8 @@ export function renderReportHtml(
       return true;
     }
 
-    function themeColorScheme(bg) {
-      const value = String(bg || '').replace('#', '');
-      if (!/^[0-9a-f]{6}$/i.test(value)) return 'dark';
-      const red = parseInt(value.slice(0, 2), 16);
-      const green = parseInt(value.slice(2, 4), 16);
-      const blue = parseInt(value.slice(4, 6), 16);
-      return (red * 0.299 + green * 0.587 + blue * 0.114) / 255 > 0.58 ? 'light' : 'dark';
-    }
-
+    ${enabled("plan-balance") ? planBalanceRuntimeSource() : ""}
+    ${themeColorScheme.toString()}
     function escapeText(value) {
       return String(value).replace(/[&<>\"]/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]; });
     }
@@ -2380,35 +2422,75 @@ export function renderReportHtml(
       tooltip.style.display = 'none';
     }
 
-    function bindChartTips(svg) {
-      const hits = [...svg.querySelectorAll('.hit')];
-      hits.forEach(bindTip);
-      svg.setAttribute('tabindex', hits.length ? '0' : '-1');
+    function bindChartTips(svg, onPoint) {
+      const targets = [...svg.querySelectorAll('.hit')];
+      targets.forEach(bindTip);
+      const hits = onPoint ? targets.filter((hit) => hit.hasAttribute('data-bar-index')) : targets;
       let index = 0;
-      function showPoint(nextIndex) {
+      function clearPoint() {
+        delete svg.dataset.selectedIndex;
+        hits[index]?.removeAttribute('data-keyboard-active');
+        onPoint?.(null);
+        chartKeyboardStatus.textContent = '';
+        hideTip();
+      }
+      if (onPoint) {
+        targets.forEach((hit) => hit.addEventListener('mouseenter', () => {
+          if (!svg.hasAttribute('data-selected-index')) onPoint(hit);
+        }));
+        svg.onmouseleave = () => onPoint(svg.querySelector('[data-keyboard-active]'));
+      }
+      svg.setAttribute('tabindex', hits.length ? '0' : '-1');
+      // Pointer focus runs before click, so start keyboard navigation at the pressed bar
+      svg.onpointerdown = function (event) {
+        if (event.button !== 0) return;
+        const next = hits.indexOf(event.target);
+        if (next < 0) {
+          event.preventDefault();
+          return;
+        }
+        if (document.activeElement !== svg) {
+          hits[index]?.removeAttribute('data-keyboard-active');
+          index = next;
+        }
+      };
+      svg.onclick = function (event) {
+        const next = hits.indexOf(event.target);
+        if (next < 0 || (onPoint && svg.dataset.selectedIndex === hits[next].dataset.barIndex)) {
+          clearPoint();
+          return;
+        }
+        showPoint(next, true);
+      };
+      function showPoint(nextIndex, select = false) {
         hits[index]?.removeAttribute('data-keyboard-active');
         index = Math.max(0, Math.min(hits.length - 1, nextIndex));
         const hit = hits[index];
         if (!hit) return;
+        if (select && onPoint) svg.dataset.selectedIndex = hit.dataset.barIndex;
         hit.setAttribute('data-keyboard-active', '');
+        onPoint?.(hit);
         const bounds = hit.getBoundingClientRect();
         positionTip(hit.dataset.tip, bounds.x + bounds.width / 2, bounds.y);
         chartKeyboardStatus.textContent = hit.dataset.tip.replaceAll(String.fromCharCode(10), ', ');
       }
       svg.onfocus = function () { showPoint(index); };
       svg.onblur = function () {
-        hits[index]?.removeAttribute('data-keyboard-active');
+        if (!svg.hasAttribute('data-selected-index')) clearPoint();
         chartKeyboardStatus.textContent = '';
         hideTip();
       };
       svg.onkeydown = function (event) {
         const offsets = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: hits.length - 1 };
         if (event.key === 'Escape') {
-          hits[index]?.removeAttribute('data-keyboard-active');
-          hideTip();
+          clearPoint();
+        } else if (onPoint && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          if (svg.hasAttribute('data-selected-index')) clearPoint();
+          else showPoint(index, true);
         } else if (Object.hasOwn(offsets, event.key)) {
           event.preventDefault();
-          showPoint(offsets[event.key]);
+          showPoint(offsets[event.key], true);
         }
       };
     }
@@ -2427,7 +2509,7 @@ export function renderReportHtml(
 
     function renderObservations(container, charts, empty) {
       container.innerHTML = observationMarkup(charts, empty);
-      container.querySelectorAll('svg[tabindex]').forEach(bindChartTips);
+      container.querySelectorAll('svg[tabindex]').forEach((svg) => bindChartTips(svg));
     }
 
     function renderLocalAudits(kind) {
@@ -2466,7 +2548,7 @@ export function renderReportHtml(
         const container = document.getElementById('audit-' + kind);
         if (!container) continue;
         container.innerHTML = markup;
-        container.querySelectorAll('svg[tabindex]').forEach(bindChartTips);
+        container.querySelectorAll('svg[tabindex]').forEach((svg) => bindChartTips(svg));
       }
     }
 
@@ -2485,12 +2567,17 @@ export function renderReportHtml(
       }
       if (planView) {
         const choice = planView.value;
-        const account = !['context', 'headroom', 'credits'].includes(choice);
+        const account = !['balance', 'context', 'headroom', 'credits'].includes(choice);
+        show('planBalances', choice === 'balance');
+        show('planWindowControl', choice === 'balance');
         show('accountLimits', account);
         show('audit-context', choice === 'context');
         show('audit-headroom', choice === 'headroom');
         show('creditObservations', choice === 'credits');
-        document.getElementById('planViewHint').textContent = account ? 'Percent of the full plan allowance reported by the account API' : choice === 'credits' ? 'Recorded balances and reconstructed Codex balances between readings' : '';
+        const balanceHint = modeEl.value === 'weekly' ? 'Allowance remaining at the close of each UTC week or the latest available reading' :
+          modeEl.value === 'cumulative' ? 'Allowance used since each estimated reset, stripes mark pending usage' :
+          'Allowance remaining between readings and estimated resets, stripes mark pending usage';
+        document.getElementById('planViewHint').textContent = choice === 'balance' ? balanceHint : account ? 'Percent of the full plan allowance reported by the account API' : choice === 'credits' ? 'Recorded balances and reconstructed Codex balances between readings' : '';
       }
       const activityHint = document.getElementById('activityConcentration');
       if (activityHint) {
@@ -2526,7 +2613,7 @@ export function renderReportHtml(
       const target = 'observation-platform-coverage';
       auditChartExports.set(target, () => renderCoverage(false));
       container.innerHTML = '<article class="observation-card"><div class="observation-head"><div class="section-title"><h3>Organization export coverage</h3><p class="section-copy">Covered UTC days by capability, hover for source, activity and availability</p></div>' + chartDownloadMenu(target, 'Organization export coverage') + '</div><div class="observation-chart">' + svg + '</div></article>';
-      container.querySelectorAll('svg[tabindex]').forEach(bindChartTips);
+      container.querySelectorAll('svg[tabindex]').forEach((svg) => bindChartTips(svg));
     }
 
     const renderQueue = new Map();
@@ -2571,8 +2658,34 @@ export function renderReportHtml(
       renderReportViews();
     }
 
+    function renderPlanBalances() {
+      const container = document.getElementById('planBalances');
+      const sources = planBalanceSources(dataset.analytics);
+      const minutes = Number(planWindow?.value ?? sources[0]?.history.windowMinutes);
+      const style = selectedChartStyle();
+      container.innerHTML = sources.filter(({ history }) => history.windowMinutes === minutes).map((source) => {
+        const series = samplePlanBalance(source.history, fromDateValue, toDateValue, modeEl.value);
+        if (!series) return '<p class="section-copy">' + escapeText(source.title) + ' · No balance history for the selected dates</p>';
+        const target = 'observation-' + source.name;
+        auditChartExports.set(target, (element) => renderPlanBalanceSvg(source, series, theme, { style, selectedIndex: Number(element.dataset.selectedIndex) }));
+        return '<article class="observation-card">' + chartDownloadMenu(target, source.title) + '<div class="observation-chart">' + renderPlanBalanceSvg(source, series, theme, { interactive: true, style, compact: compactPlan.matches }) + '</div></article>';
+      }).join('') || '<p class="section-copy">No plan balance history was returned for this account, local plan headroom uses separate readings from session logs</p>';
+      container.querySelectorAll('svg[tabindex]').forEach((svg) => {
+        const value = svg.querySelector('[data-balance-value]');
+        const caption = svg.querySelector('[data-balance-caption]');
+        const summary = value.textContent;
+        const detail = caption.textContent;
+        bindChartTips(svg, (hit) => {
+          value.textContent = hit?.dataset.value ?? summary;
+          caption.textContent = hit?.dataset.caption ?? detail;
+        });
+      });
+    }
+
     function renderPlanCard() {
-      if (planView.value === 'credits') {
+      if (planView.value === 'balance') {
+        renderPlanBalances();
+      } else if (planView.value === 'credits') {
         renderObservations(document.getElementById('creditObservations'), creditSeries(dataset, fromDateValue, toDateValue, modeEl.value), 'No credit balance observations for these dates');
       } else if (['context', 'headroom'].includes(planView.value)) {
         renderLocalAudits(planView.value);
@@ -3010,7 +3123,7 @@ export function renderReportHtml(
         if (platformSource && base.startsWith('platform-')) name = platformSourceArtifactName(base, Number(platformSource.value));
         const auditExport = auditChartExports.get(target);
         if (!current && !auditExport) return;
-        const svg = current ? renderObservationSvg(current.chart, theme, current.style, false, formatObservation) : auditExport();
+        const svg = current ? renderObservationSvg(current.chart, theme, current.style, false, formatObservation) : auditExport(element);
         if (kind === 'svg') saveBlob(new Blob([svg], {type:'image/svg+xml;charset=utf-8'}), name + '.svg');
         else await saveSvgAsPng(svg, name + '.png');
         return;
@@ -3077,7 +3190,7 @@ export function renderReportHtml(
       if (options.some(({ name }) => name === previous)) platformView.value = previous;
     }
 
-    const cardViewControls = [['platformView', renderPlatform], ['heatmapView', renderIntensityCard], ...viewRenderers];
+    const cardViewControls = [['platformView', renderPlatform], ['heatmapView', renderIntensityCard], ['planWindow', renderPlanCard], ...viewRenderers];
 
     function applyUrlOptions() {
       const params = new URLSearchParams(window.location.search);
@@ -3112,6 +3225,9 @@ export function renderReportHtml(
     }
 
     modeEl.addEventListener('change', render);
+    compactPlan.addEventListener('change', () => {
+      if (planView?.value === 'balance') queueChart('limitDimension', renderPlanCard);
+    });
     for (const [id, draw] of cardViewControls) {
       document.getElementById(id)?.addEventListener('change', function () { queueChart(id, draw); });
     }
@@ -3127,8 +3243,13 @@ export function renderReportHtml(
     });
     fromDateButton.addEventListener('click', function () { openCalendar(fromPickerEl); });
     toDateButton.addEventListener('click', function () { openCalendar(toPickerEl); });
-    fromPickerEl.addEventListener('input', function () { commitDateValue('from', fromPickerEl.value, fromPickerEl); });
-    toPickerEl.addEventListener('input', function () { commitDateValue('to', toPickerEl.value, toPickerEl); });
+    for (const [kind, picker] of [['from', fromPickerEl], ['to', toPickerEl]]) {
+      const commit = () => {
+        if (picker.value !== (kind === 'from' ? fromDateValue : toDateValue) || picker.hasAttribute('aria-invalid')) commitDateValue(kind, picker.value, picker);
+      };
+      picker.addEventListener('input', commit);
+      picker.addEventListener('change', commit);
+    }
     rawCountsEl.addEventListener('change', render);
     themePickerButton.addEventListener('click', function () {
       if (themePickerPopover.hidden) openThemePicker(); else closeThemePicker(false);
@@ -3266,6 +3387,7 @@ function dateEntryCoverage(
   reportDates: string[],
   paymentMonths: string[],
   platformDates: string[],
+  balanceDates: string[],
 ): string {
   const rows: string[] = [];
   if (reportDates.length > 0) {
@@ -3273,6 +3395,8 @@ function dateEntryCoverage(
       `Usage entries : ${displayIsoDay(reportDates[0])} - ${displayIsoDay(reportDates.at(-1)!)}`,
     );
   }
+  if (balanceDates.length > 0)
+    rows.push(`Plan readings : ${displayIsoDay(balanceDates[0])} - ${displayIsoDay(balanceDates.at(-1)!)}`);
   if (paymentMonths.length > 0) {
     rows.push(
       `Payment entries : ${escapeHtml(paymentMonths[0])} - ${escapeHtml(paymentMonths.at(-1)!)}`,
@@ -3312,20 +3436,6 @@ function cssVars(theme: UsageTheme): string {
       --font-ui: ${theme.fonts.ui};
       --font-code: ${theme.fonts.code};
     }`;
-}
-
-function themeColorScheme(bg: string): "dark" | "light" {
-  const value = bg.replace(/^#/, "");
-
-  if (!/^[0-9a-f]{6}$/i.test(value)) {
-    return "dark";
-  }
-
-  const red = parseInt(value.slice(0, 2), 16);
-  const green = parseInt(value.slice(2, 4), 16);
-  const blue = parseInt(value.slice(4, 6), 16);
-
-  return (red * 0.299 + green * 0.587 + blue * 0.114) / 255 > 0.58 ? "light" : "dark";
 }
 
 function stat(

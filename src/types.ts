@@ -210,6 +210,19 @@ export type WhamPlanLimitHistory = {
   }>;
 };
 
+export type WhamPlanLimitBalanceHistory = {
+  windowMinutes: 300 | 10080;
+  dataAsOf: string | null;
+  capturedAt?: string;
+  currentRemainingBasisPoints?: number;
+  points: Array<{
+    observedAt: string;
+    estimatedResetAt: string | null;
+    planType: string;
+    remainingBasisPoints: number;
+  }>;
+};
+
 export type WhamToolActivity = {
   dataFreshnessTs?: string;
   data: Array<{ date: string; rows: Array<{ key: string; label: string; count: number }> }>;
@@ -262,6 +275,7 @@ export type WhamAnalytics = {
     data: WhamDailyBreakdownBucket[];
   };
   planLimitHistory?: WhamPlanLimitHistory;
+  planLimitBalanceHistory?: WhamPlanLimitBalanceHistory[];
   pluginUsage?: WhamToolActivity;
   skillUsage?: WhamToolActivity;
   topChats?: { dataAsOf?: string; chats: WhamTopChat[] };

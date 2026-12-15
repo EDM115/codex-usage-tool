@@ -164,6 +164,7 @@ export function startAccountRequests(args: {
             noApi: options.noApi,
             baseUrl: options.baseUrl,
             auth: credential,
+            cacheDir: args.cacheDir,
             from:
               options.from ??
               [

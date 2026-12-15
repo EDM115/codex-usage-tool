@@ -8,12 +8,18 @@ Use the [OpenAI pricing reference](https://developers.openai.com/api/docs/pricin
 
 | Situation | Action |
 | --- | --- |
-| A new model appears | Add the exact ID, release date and source in [model-catalog.ts](./src/model-catalog.ts). Use the first documented date when release is unclear. Change missing-model inference only when the Codex model catalog or other release evidence supports a new default. Add a color pair in [report-html.ts](./src/report-html.ts) for the new report model |
+| A new model appears | Add the exact ID, release date and source in [model-catalog.ts](./src/model-catalog.ts). Use the first documented date when release is unclear. Change missing-model inference only when the Codex model catalog or other release evidence supports a new default. [Choose report colors](#choose-report-colors) for each new model and alias |
 | A row disappears | Move its last published token rates into the historical fallback in [pricing.ts](./src/pricing.ts), including any actual Batch, Flex, Fast or Ultrafast tiers and context rates. Preserve its model definition and alias history. If the model reappears, its live rates take effect on the appropriate date |
 | An exact ID or alias changes | Keep the prior ID usable for recorded usage. Append an effective-dated alias only when a source establishes the mapping. Check both the current-table alias logic in [pricing.ts](./src/pricing.ts) and dated resolution in [model-catalog.ts](./src/model-catalog.ts). Matching prices alone do not establish a mapping |
 | A rate changes, a tier launches or a promotion has a documented end | Keep the complete older rates and add a period on the first date the new rates apply. For example, when Ultrafast switches from a launch rate to list price, carry Standard, Batch and Fast through both periods. A live refresh must respect known billing dates, and explicit `--pricing-json` input can supply a dated override |
 | The page rearranges headings, columns or context labels | Update `pricingTableFromOpenAiMarkdown` and preserve support for earlier formats. Map columns by label and keep each tier within its section. A row labeled “long context” belongs to the same model and tier as its short-context row. Test both values, the threshold and explicit context-window evidence |
 | The page lists a new API charge | Keep the source text in the snapshot. Tool call fees, container time, storage, training and session duration use separate billing units. Applying those charges requires corresponding billable usage in the logs and portable reports. Likewise, cache-write rates are metadata until usage includes write counts and retention, and endpoint uplifts or background discounts require evidence that a request qualifies |
+
+## Choose report colors
+
+1. Find the model's product announcement on [OpenAI News](https://openai.com/news/). Sample a distinctive color from the hero artwork or the page's `og:image`. For example, the [GPT-6.3 Astra launch](https://openai.com/index/introducing-gpt-6-3-astra/) uses blue starlight against a near-black sky. The blue makes a useful meter color. If models share artwork, use distinct highlights from it. For a variant without its own artwork, choose a related shade that stands out next to its parent
+2. Add a stable `{ dark: "#rrggbb", light: "#rrggbb" }` entry to `MODEL_PROGRESS_COLORS` in [report-html.ts](./src/report-html.ts) for every new ID and alias. Keep existing mappings when rows move or disappear. An exact ID takes precedence, a dated ID without its own entry inherits its base model's pair
+3. Use a brighter shade on dark themes and a deeper shade on light themes. Check at least 3:1 contrast against the meter track (`theme.colors.panel2`) across the bundled themes, using `themeColorScheme(theme.colors.bg)` to select the shade. Run `bun test tests/basic.test.ts` to check catalog coverage and inspect the new colors alongside neighboring models in the report
 
 ## Verify the refresh
 

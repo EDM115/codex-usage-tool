@@ -83,6 +83,8 @@ Synthetic demo data · EDM115 · All time · daily · auto chart · exact counts
 
 ## Plan usage history
 
+![Recent plan usage · 5-hour · Nov 30 to Dec 1](plan-usage-history-balance-300.png)
+![Recent plan usage · Weekly · Nov 16 to Dec 1](plan-usage-history-balance-10080.png)
 ![Allowance by feature](plan-usage-history-feature.png)
 ![Allowance by model](plan-usage-history-model.png)
 ![Allowance by surface](plan-usage-history-surface.png)

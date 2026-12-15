@@ -40,6 +40,7 @@ Bring together local sessions, saved usage files and account data across machine
 ![Local tool calls](./docs/preview/tool-activity-local.png)
 ![Messages by model](./docs/preview/messages-model.png)
 ![Tokens by root chat](./docs/preview/delegation-tokens.png)
+![Recent plan usage for the weekly allowance](./docs/preview/plan-usage-history-balance-10080.png)
 ![Allowance by turn start](./docs/preview/plan-usage-history-turn.png)
 ![Local plan headroom](./docs/preview/plan-usage-history-headroom.png)
 ![Context pressure](./docs/preview/plan-usage-history-context.png)
@@ -139,7 +140,7 @@ The report starts with a 30-day view ending at the latest covered usage date. Ch
 - **Usage breakdown** : See tokens by model, service tier, surface and reasoning effort. Input details distinguish cached and uncached tokens. Output details show visible and reasoning tokens where recorded. The report retains unattributed tokens and marks missing details as unknown. Hover a model for recorded turn outcomes, wall time and time to first token. Effort, mode and access-program bars show timing for their own groups.
 - **Token speed** : Compare assistant-message speed with whole-turn output rate, which includes tool and wait time. Hovers show how many samples support each period. Unmeasured periods stay blank.
 - **Tool activity and delegation** : In **Tool activity**, select **Local tool calls** for outcomes and wait times. Overlapping tool calls count once toward turn time. **Delegation** shows root and descendant token usage and the number of direct children per active root.
-- **Plan usage history** : See recorded account allowance, local headroom by reset window, context pressure, compactions and credit balances. Available plan periods, including five-hour and weekly windows, depend on the account. Headroom shows the allowance left at the highest recorded usage in each window.
+- **Plan usage history** : [Recent plan usage](#recent-plan-usage) tracks the allowance remaining over time. Switch to a breakdown to see which models, features, surfaces or turn starts used it. Local plan headroom shows the allowance left at the highest recorded usage in each window. Context pressure, compactions and credit balances are also available here.
 - **Daily intensity** : Switch the local activity heatmap between weekday-and-hour, calendar-week and running weekly views. The local summary shows the token share of the busiest 10% of chats.
 
 HTML and chart exports use the first available Codex config if it specifies a usable palette or bundled theme name (the fallback is **EDM115**, a theme of my own). Set `--theme` when generating a report or switch themes in the HTML report.
@@ -151,6 +152,7 @@ Append query parameters to the report URL to select options on load, including w
 ```text
 usage-report.html?theme=catppuccin-latte&rangePreset=90d&mode=weekly&rawCounts=true&messagesDimension=surface
 usage-report.html?from=2026-09-01&to=2026-12-01&chartStyle=area&limitDimension=credits
+usage-report.html?limitDimension=balance&planWindow=10080&rangePreset=30d&chartStyle=bar
 ```
 
 | Parameter | Values |
@@ -166,11 +168,20 @@ usage-report.html?from=2026-09-01&to=2026-12-01&chartStyle=area&limitDimension=c
 | `toolActivityView` | `plugins`, `skills`, `local` |
 | `messagesDimension` | `model`, `surface` |
 | `delegationView` | `tokens`, `fan-out` |
-| `limitDimension` | `feature`, `model`, `surface`, `turn`, `headroom`, `context`, `credits` |
+| `limitDimension` | `balance`, `feature`, `model`, `surface`, `turn`, `headroom`, `context`, `credits` |
+| `planWindow` | `300` (5-hour) or `10080` (weekly) for `limitDimension=balance` when both windows are available |
 | `platformSource` | Source index in dropdown order, starting at `0` |
 | `platformView` | View ID available for the selected source, such as `platform-tokens`, `platform-cost-usd` or `platform-coverage` |
 
 Omitted, invalid and unavailable options fall back to the report defaults. A reversed custom range falls back to the selected preset or the default date range.
+
+### Recent plan usage
+
+In **Plan usage history → Recent plan usage**, choose the **5-hour** or **Weekly** allowance. Each account has its own chart. The headline can show a newer reading than the history. Hover or use the arrow keys to inspect a sample and its source time in UTC.  
+The horizontal axis spans the full range selected in the global date picker. Blank space means no saved history covers those dates. Stripes indicate pending usage between the last history update and the time of collection. **Daily** starts with 64 samples and adds detail for longer ranges. **Weekly** shows the closing balance of each UTC week, including a partial final week. **Cumulative** shows the percentage used since each reset. The window selector chooses the allowance independently of these time modes.  
+A dashed **Reset** marks a scheduled reset confirmed by the next reading. The chart estimates a full allowance between that reset and the next reading. A dotted **Global reset** marks an inferred reset when the same plan's allowance increases by at least one percentage point outside a scheduled reset. Nearby labels show a count. Hover to compare the readings. The data cannot establish the exact reset time or who triggered it.  
+Choose bars or a stepped area in the global chart style control. Click a bar or use the arrow keys to keep its percentage and timestamp highlighted in SVG and PNG downloads. Click the same bar again or press Escape to clear the selection. `bun usage generate` also writes `plan-balance-5h` and `plan-balance-weekly` charts for available windows, with numbered suffixes for multiple accounts.  
+Live collection reads `/wham/usage/plan_limit_balance_history` and caches each account and window under `.cache/codex-usage-tool` for five minutes. Current usage still refreshes. Successful refreshes retain older observations, and a failed refresh can reuse the previous capture. `usage-data.json` includes the readings for offline reports and merging across machines. To import saved API responses with `--analytics-json`, place them in a `plan_limit_balance_history` array with `window_minutes` on each response.
 
 ### Credit usage and balances
 
@@ -257,7 +268,7 @@ Pass comma-separated names to `--sections` to choose what goes into the HTML and
 | Usage breakdown | `models`, `surfaces`, `skills`, `thinking`, `mode`, `cyber`, `token`, `input`, `output`, `details` |
 | Usage history | `feature`, `history-model`, `history-surface`, `turn` |
 | Tool activity | `tool-plugins`, `tool-skills` |
-| Plan history | `credits`, `limits-feature`, `limits-model`, `limits-surface`, `limits-turn` |
+| Plan history | `plan-balance`, `credits`, `limits-feature`, `limits-model`, `limits-surface`, `limits-turn` |
 | Messages | `messages-model`, `messages-surface` |
 | Chats and cloud tasks | `chats`, `cloud` |
 
@@ -269,7 +280,7 @@ Use a group name to select or exclude several sections at once. Selecting `turn-
 | `heatmap` | `intensity`, `activity` |
 | `messages` | `messages-model`, `messages-surface` |
 | `models` | `models`, `history-model`, `turn-timing` |
-| `plan-usage` | `limits-feature`, `limits-model`, `limits-surface`, `limits-turn`, `context`, `headroom`, `credits` |
+| `plan-usage` | `plan-balance`, `limits-feature`, `limits-model`, `limits-surface`, `limits-turn`, `context`, `headroom`, `credits` |
 | `skills` | `skills`, `tool-plugins`, `tool-skills` |
 | `surfaces` | `surfaces`, `history-surface` |
 | `tool-activity` | `tool-plugins`, `tool-skills`, `tools-local` |

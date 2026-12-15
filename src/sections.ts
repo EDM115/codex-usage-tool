@@ -30,6 +30,7 @@ export const REPORT_SECTIONS = [
   "history-surface",
   "turn",
   "chats",
+  "plan-balance",
   "limits-feature",
   "limits-model",
   "limits-surface",
@@ -69,6 +70,7 @@ const sectionGroups: Record<string, readonly ReportSection[]> = {
   ],
   "tool-activity": ["tool-plugins", "tool-skills", "tools-local"],
   "plan-usage": [
+    "plan-balance",
     "limits-feature",
     "limits-model",
     "limits-surface",

@@ -1111,3 +1111,17 @@ function hexToRgb(hex: string): [number, number, number] {
     parseInt(value.slice(4, 6), 16),
   ];
 }
+
+export function themeColorScheme(bg: string): "dark" | "light" {
+  const value = bg.replace(/^#/, "");
+
+  if (!/^[0-9a-f]{6}$/i.test(value)) {
+    return "dark";
+  }
+
+  const red = parseInt(value.slice(0, 2), 16);
+  const green = parseInt(value.slice(2, 4), 16);
+  const blue = parseInt(value.slice(4, 6), 16);
+
+  return (red * 0.299 + green * 0.587 + blue * 0.114) / 255 > 0.58 ? "light" : "dark";
+}

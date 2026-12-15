@@ -1,5 +1,6 @@
 import type {
   LocalThreadSummary,
+  WhamPlanLimitBalanceHistory,
   WhamPlanLimitHistory,
   WhamToolActivity,
   WhamTopChat,
@@ -153,6 +154,84 @@ export function normalizePlanLimitHistory(raw: any): WhamPlanLimitHistory | unde
           : null,
       })),
   };
+}
+
+function balanceTimestamp(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value) || !Number.isFinite(Date.parse(value))) return false;
+  const day = value.slice(0, 10);
+  return new Date(day).toISOString().slice(0, 10) === day;
+}
+
+function balanceBasisPoints(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10000;
+}
+
+export function isPlanLimitBalanceHistory(value: unknown): value is WhamPlanLimitBalanceHistory {
+  if (!value || typeof value !== "object") return false;
+  const history = value as Partial<WhamPlanLimitBalanceHistory>;
+  return (
+    (history.windowMinutes === 300 || history.windowMinutes === 10080) &&
+    (history.dataAsOf === null || balanceTimestamp(history.dataAsOf)) &&
+    (history.capturedAt === undefined || balanceTimestamp(history.capturedAt)) &&
+    (history.currentRemainingBasisPoints === undefined || balanceBasisPoints(history.currentRemainingBasisPoints)) &&
+    Array.isArray(history.points) &&
+    history.points.every((point) =>
+      balanceTimestamp(point?.observedAt) &&
+      (point.estimatedResetAt === null || balanceTimestamp(point.estimatedResetAt)) &&
+      typeof point.planType === "string" &&
+      balanceBasisPoints(point.remainingBasisPoints),
+    )
+  );
+}
+
+export function normalizePlanLimitBalanceHistory(raw: any, requestedWindow?: 300 | 10080): WhamPlanLimitBalanceHistory | undefined {
+  if (!Array.isArray(raw?.points)) return undefined;
+  const windowMinutes = raw.window_minutes ?? raw.windowMinutes ?? requestedWindow;
+  if (requestedWindow !== undefined && requestedWindow !== windowMinutes) return undefined;
+  const history = {
+    windowMinutes,
+    dataAsOf: raw.data_as_of ?? raw.dataAsOf ?? null,
+    capturedAt: raw.captured_at ?? raw.capturedAt,
+    currentRemainingBasisPoints: raw.current_remaining_basis_points ?? raw.currentRemainingBasisPoints,
+    points: raw.points.map((point: any) => ({
+      observedAt: point?.observed_at ?? point?.observedAt,
+      estimatedResetAt: point?.estimated_reset_at ?? point?.estimatedResetAt ?? null,
+      planType: point?.plan_type ?? point?.planType ?? "unknown",
+      remainingBasisPoints: point?.remaining_basis_points ?? point?.remainingBasisPoints,
+    })),
+  };
+  return isPlanLimitBalanceHistory(history) ? history : undefined;
+}
+
+export function mergePlanLimitBalanceHistory(histories: WhamPlanLimitBalanceHistory[]): WhamPlanLimitBalanceHistory[] | undefined {
+  if (!histories.length) return undefined;
+  const timestamp = (date: string | null) => date ? Date.parse(date) : 0;
+  return ([300, 10080] as const).flatMap((windowMinutes) => {
+    const windows = histories.filter((history) => history.windowMinutes === windowMinutes).sort((a, b) =>
+      timestamp(b.capturedAt ?? b.dataAsOf) - timestamp(a.capturedAt ?? a.dataAsOf) || timestamp(b.dataAsOf) - timestamp(a.dataAsOf),
+    );
+    if (!windows.length) return [];
+    const points = new Map<number, WhamPlanLimitBalanceHistory["points"][number]>();
+    for (const history of windows)
+      for (const point of history.points) {
+        const time = Date.parse(point.observedAt);
+        if (!points.has(time)) points.set(time, point);
+      }
+    return [{
+      ...windows[0],
+      points: [...points].sort(([a], [b]) => a - b).map(([, point]) => point),
+    }];
+  });
+}
+
+export function currentRemainingBasisPoints(usage: any, windowMinutes: 300 | 10080): number | undefined {
+  const limits = usage?.rate_limit ?? usage?.rateLimit;
+  for (const window of [limits?.primary_window ?? limits?.primaryWindow, limits?.secondary_window ?? limits?.secondaryWindow]) {
+    const seconds = window?.limit_window_seconds ?? window?.limitWindowSeconds;
+    const used = window?.used_percent ?? window?.usedPercent;
+    if (typeof seconds !== "number" || !Number.isFinite(seconds) || Math.abs(seconds - windowMinutes * 60) > 60) continue;
+    if (typeof used === "number" && used >= 0 && used <= 100) return 10000 - Math.round(used * 100);
+  }
 }
 
 export function normalizeToolActivity(

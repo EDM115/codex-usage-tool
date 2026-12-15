@@ -3,6 +3,7 @@ import type { ModelCatalog } from "./model-catalog";
 import { LOCAL_AUDIT_REPORT_SECTIONS, type ReportSection } from "./sections";
 import { renderLocalAuditExports } from "./local-audit-report";
 import { buildLocalToolActivity } from "./local-tool-activity";
+import { planBalanceSources, renderPlanBalanceSvg, samplePlanBalance } from "./plan-balance";
 import { creditSeries, renderObservationSvg, timingSeries } from "./report-observations";
 import { workspaceSurfaceName } from "./report-runtime";
 import {
@@ -115,6 +116,10 @@ export function renderExtendedChartSvgs(
   }
   const from = dataset.dateRange.from ?? "";
   const to = dataset.dateRange.to ?? "";
+  const balances = enabled.has("plan-balance") ? planBalanceSources(dataset.analytics).flatMap((source) => {
+    const series = samplePlanBalance(source.history, from, to);
+    return series ? [{ name: source.name, svg: renderPlanBalanceSvg(source, series, dataset.theme) }] : [];
+  }) : [];
   const observations = [
     ...(enabled.has("speed")
       ? timingSeries(dataset.local.timingSamples ?? [], from, to, "daily", dataset.local.auditFacts)
@@ -150,6 +155,7 @@ export function renderExtendedChartSvgs(
       .filter((chart) => chart.points.length)
       .map((chart) => ({ name: chart.name, svg: renderObservationSvg(chart, dataset.theme) })),
     ...platformCharts,
+    ...balances,
     ...renderLocalAuditExports(dataset, from, to, dataset.theme, localSections),
     ...localActivityModes.flatMap((mode) =>
       renderLocalAuditExports(dataset, from, to, dataset.theme, ["activity"], mode),

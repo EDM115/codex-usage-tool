@@ -182,6 +182,27 @@ test("demo fixture is fresh, portable, complete, coherent and safe to share", as
         period.usedBasisPoints ?? 0,
       );
   }
+  const balances = dataset.analytics!.planLimitBalanceHistory!;
+  const usage = dataset.analytics!.usage!;
+  const limits = usage.rateLimit!;
+  expect(balances.map((history) => history.windowMinutes)).toEqual([300, 10080]);
+  for (const history of balances) {
+    const fiveHour = history.windowMinutes === 300;
+    const usedPercent = fiveHour ? limits.primaryUsedPercent : limits.secondaryUsedPercent;
+    const resetAt = fiveHour ? limits.primaryResetAt : limits.secondaryResetAt;
+    expect(history.capturedAt).toBe(dataset.generatedAt);
+    expect(history.currentRemainingBasisPoints).toBe((100 - usedPercent!) * 100);
+    expect(history.points.at(-1)).toMatchObject({
+      observedAt: history.dataAsOf,
+      estimatedResetAt: new Date(resetAt! * 1_000).toISOString(),
+      planType: usage.planType,
+      remainingBasisPoints: history.currentRemainingBasisPoints,
+    });
+    const resets = [...new Set(history.points.map((point) => Date.parse(point.estimatedResetAt!)))];
+    expect(resets.length).toBeGreaterThan(1);
+    for (let index = 1; index < resets.length; index++)
+      expect(resets[index] - resets[index - 1]).toBe(history.windowMinutes * 60_000);
+  }
   expect(dataset.analytics?.pluginUsage?.data.length).toBeGreaterThan(0);
   expect(dataset.analytics?.skillUsage?.data.length).toBeGreaterThan(0);
   expect(dataset.analytics?.topChats?.chats.length).toBeGreaterThan(0);

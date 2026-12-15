@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { buildDataset } from "../src/aggregate";
 import { createCapabilityEvidenceTracker, extractCapabilityUsageEvents } from "../src/capabilities";
+import { BUNDLED_MODEL_ALIASES, BUNDLED_MODEL_DEFINITIONS } from "../src/model-catalog";
 import { emptyPaymentHistory } from "../src/payments";
 import { ROLLOUT_PARSE_CACHE_VERSION } from "../src/parse-cache";
 import { loadPricing } from "../src/pricing";
@@ -1457,6 +1458,26 @@ test("self-contained reports display usage and run date-filtered capability logi
   dataset.generatedAt = "2026-07-10T13:33:11.042Z";
 
   const html = renderReportHtml(dataset);
+  const colors = JSON.parse(html.match(/const modelProgressColors = (.+);/)![1]);
+  for (const id of new Set([...BUNDLED_MODEL_DEFINITIONS.map(({ model }) => model), ...BUNDLED_MODEL_ALIASES.map(({ alias }) => alias)])) {
+    expect(colors[id], id).toEqual({ dark: expect.stringMatching(/^#[0-9a-f]{6}$/), light: expect.stringMatching(/^#[0-9a-f]{6}$/) });
+  }
+  const reportColors = new Function(
+    "theme",
+    "modelProgressColors",
+    html.slice(html.indexOf("    function themeColorScheme"), html.indexOf("    function escapeText")) +
+      html.slice(html.indexOf("    function progressColor"), html.indexOf("    function modeColor")) +
+      "return { reasoningColor, modelColor };",
+  );
+  const dark = reportColors({ colors: { bg: "#1b1d24" } }, colors);
+  const light = reportColors({ colors: { bg: "#ffffff" } }, colors);
+  expect(dark.reasoningColor("Ultra")).toBe("#b695f3");
+  expect(light.reasoningColor("ultra")).toBe("#7040be");
+  expect(dark.reasoningColor("persistent")).toBe("#dacaf8");
+  expect(light.reasoningColor("Persistent")).toBe("#5f4d7e");
+  expect(dark.modelColor("gpt-6.3-astra-2026-12-11")).toBe("#75c5ff");
+  expect(light.modelColor("gpt-6.3-astra")).toBe("#1767a6");
+  expect(dark.modelColor("gpt-4o-2024-08-06")).toBe(colors["gpt-4o-2024-08-06"].dark);
   const formattingScript = html.slice(
     html.indexOf("    function exact"),
     html.indexOf("    function renderStats"),
