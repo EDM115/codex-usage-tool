@@ -75,6 +75,7 @@ const MODEL_PROGRESS_COLORS: Record<string, ProgressColorPair> = {
   "gpt-rosalind-discovery": { dark: "#9fd380", light: "#487323" },
   "gpt-live-1": { dark: "#13cc8d", light: "#017466" },
   "gpt-live-1.1": { dark: "#929eff", light: "#4a55c4" },
+  "gpt-live-1.2": { dark: "#e6b692", light: "#744b35" },
   "gpt-5.5": { dark: "#eaa6e4", light: "#983783" },
   "gpt-5.5-pro": { dark: "#aecdfc", light: "#4266ae" },
   "gpt-5.4": { dark: "#fc9f5e", light: "#ad4815" },

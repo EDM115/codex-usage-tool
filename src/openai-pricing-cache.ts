@@ -1,4 +1,4 @@
-// Checked-in fallback for https://developers.openai.com/api/docs/pricing.md, refreshed 2026-12-15
+// Checked-in fallback for https://developers.openai.com/api/docs/pricing.md, refreshed 2026-12-19
 // Runtime loading parses the same TextTokenPricingTables components from the live Markdown first
 export const OPENAI_PRICING_MARKDOWN_CACHE = String.raw`
 # Pricing
@@ -16,6 +16,14 @@ export const OPENAI_PRICING_MARKDOWN_CACHE = String.raw`
     
 
 Flagship models
+
+
+    
+
+
+For models and service tiers with **Long** rates, use **Short** for requests with up to 272,000 input tokens, including cached input. Above 272,000 input tokens, Long rates apply to all input and output tokens in that request.
+
+    
 
 
   
@@ -134,8 +142,6 @@ Ultrafast
 | gpt-6.2-sol | $6.00 | $30.00 | $0.30 | $7.50 | $15.00 | $12.00 | $45.00 | $0.60 | $15.00 | $30.00 |
 | gpt-6-astra | $60.00 | $300.00 | $6.00 | $75.00 | $150.00 | $120.00 | $450.00 | $12.00 | $150.00 | $300.00 |
 | gpt-6.1-sol | $12.00 | $60.00 | $0.60 | $15.00 | $30.00 | $24.00 | $90.00 | $1.20 | $30.00 | $60.00 |
-
-Short context: ≤272K input tokens. Long context: >272K input tokens.
 
 
       
@@ -347,15 +353,16 @@ GPT-Live
 
 ### Pricing Table data
 
-| Model | Active rate | Standby rate |
-| --- | --- | --- |
-| gpt-live-1.1 | $0.05 / minute | $0.02 / minute |
-| gpt-live-1 | $0.05 / minute | $0.02 / minute |
+| Model | Active audio | Active audio and video | Standby |
+| --- | --- | --- | --- |
+| gpt-live-1.2 | $0.05 / minute | $0.07 / minute | $0.02 / minute |
+| gpt-live-1.1 | $0.05 / minute | - | $0.02 / minute |
+| gpt-live-1 | $0.05 / minute | - | $0.02 / minute |
 
 
 
 
-GPT-Live bills voice sessions per second. To [estimate the total cost](https://developers.openai.com/api/docs/guides/voice-latency-cost.md?api=live#estimate-conversation-costs), add any backend model and tool charges separately.
+GPT-Live bills sessions per second. For \`gpt-live-1.2\`, the $0.07 per minute video rate includes $0.05 for audio and $0.02 for video. The extra $0.02 applies only while the caller shares video. To [estimate the total cost](https://developers.openai.com/api/docs/guides/voice-latency-cost.md?api=live#estimate-conversation-costs), add any backend model and tool charges separately.
 
 
 
@@ -656,8 +663,8 @@ Prices per 1M tokens.
   
 
 
-Fine-tuning is closed to new users. Existing users can continue training for the coming months.
-Fine-tuned models remain available for inference until their base models are deprecated.
+Fine-tuning is closed to new users. Starting December 15, 2026, you can't submit new self-serve fine-tuning jobs.
+Fine-tuned models remain available for inference until their base models shut down.
 [Deprecation timeline](https://developers.openai.com/api/docs/deprecations.md#update-to-openais-self-serve-fine-tuning).
 
   

@@ -561,7 +561,7 @@ test("interactive audit charts expose filtered values, both delegation views, an
   expect(result.headroom).toContain("30% headroom · 70% peak used");
   expect(result.headroom).toContain("Codex 1 · codex · 300 min");
   expect(result.headroom).toContain("Codex 2 · codex · 10,080 min");
-  expect(result.headroom).toContain("Peak observed Oct 25, 2026, 02:00:05 GMT+2");
+  expect(result.headroom).toMatch(/Peak observed Oct 25, 2026(?:,| at) 02:00:05 GMT\+2/);
   expect(result.headroom).toContain(
     "Each dot shows the allowance left at the highest usage recorded",
   );

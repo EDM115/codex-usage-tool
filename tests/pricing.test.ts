@@ -1102,19 +1102,22 @@ test("split pricing tables retain official legacy rows and separate Batch and Fl
     expect(pricing.table.has(model)).toBe(false);
 });
 
-test("GPT-Live-1.1 is catalogued from release without per-token pricing", async () => {
-  const date = "2026-11-19";
+test("GPT-Live sessions are catalogued from release without per-token pricing", async () => {
   const sources = [
     await loadPricing({ source: "bundled" }),
-    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, date),
+    await loadFixture(OPENAI_PRICING_MARKDOWN_CACHE, "2026-12-18"),
   ];
 
   for (const pricing of sources) {
-    expect(pricing.catalog.models.find((model) => model.model === "gpt-live-1.1")).toMatchObject({
-      releasedOn: date,
-      canBePrimary: false,
-    });
-    for (const model of ["gpt-live-1", "gpt-live-1.1"]) {
+    for (const [model, date] of [
+      ["gpt-live-1", "2026-09-10"],
+      ["gpt-live-1.1", "2026-11-19"],
+      ["gpt-live-1.2", "2026-12-18"],
+    ] as const) {
+      expect(pricing.catalog.models.find((entry) => entry.model === model)).toMatchObject({
+        releasedOn: date,
+        canBePrimary: false,
+      });
       expect(pricing.table.has(model)).toBe(false);
       expect(pricingAt(pricing.catalog, model, date)).toBeUndefined();
     }
